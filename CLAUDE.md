@@ -1,0 +1,69 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project status
+
+The repository is at an early stage: only the iOS capture app exists. Most of what follows describes intent, not existing implementation. Do not assume a component or command exists until it is in the repo, and update this file as decisions are made.
+
+## What Mantis is
+
+Mantis is a cross-platform, multi-device project for creating, viewing, and modifying an interactive scene that can be aligned to a physical location. It is not a single app: it spans applications, tools, and a framework.
+
+## Target platforms
+
+The initial targets are iOS, visionOS, and macOS. These are the starting point, not the full scope: the project is meant to be cross-platform, so avoid design choices that would lock core scene, collaboration, or versioning logic to Apple-only platforms.
+
+## Current focus
+
+The first piece of work is `Apps/Capture`, an iOS app (LiDAR required) that generates a 3D representation of a physical space. The reference space size is a 1,700 sq ft single-level home.
+
+A scan serves both as reference geometry and as a realistic twin, at three detail levels held as separate USD layers (possibly selected by a variant set):
+
+1. Simple parametric geometry (RoomPlan). Implemented as a first pass.
+2. LiDAR mesh and photogrammetry. LiDAR mesh implemented as a second pass; photogrammetry not started.
+3. Gaussian splat produced from a hybrid of the first two. Not started; rendering it may need R&D. It will need raw camera frames, depth and poses recorded during capture.
+
+All levels must be captured in one world coordinate frame so they line up. `CaptureModel` therefore owns a single `ARSession` shared by every pass.
+
+Capture is two passes because RoomPlan runs its session with LiDAR meshing off (tested on device: no mesh anchors appear, and re-running the session with scene reconstruction during a RoomPlan scan had no effect). The room pass comes first; starting the mesh pass attaches an `ARSCNView` to the shared session, after which no more rooms can be scanned. The mesh view uses SceneKit because RealityKit's `ARView` rendered black on the test device.
+
+Export writes one file per level into a folder under Documents: `parametric.usdz` from RoomPlan's built-in export and `mesh.usda` from a hand-written text USD writer (`MeshUSDWriter`). Both are stopgaps: the OpenUSD core is not integrated yet.
+
+Reconfiguring the session for the mesh pass restarts ARKit tracking with a new world origin at the device's current pose (measured on device: tracking state went to `initializing` and the camera position snapped to zero). RoomPlan's export does not move walls. The mesh pass is therefore seeded with the room pass's `ARWorldMap` so ARKit relocalizes into the original frame. Export also writes `diagnostics.json` (`CaptureDiagnostics`) with RoomPlan's raw wall transforms and camera poses sampled across the reconfiguration, to check this.
+
+The shared Xcode scheme disables Metal API Validation, because RealityKit (used by RoomPlan's view) trips a validation assertion on the 2020 iPad Pro test device.
+
+## Commands
+
+Build the capture app without signing (RoomPlan needs a LiDAR device, so it cannot run in the simulator):
+
+```sh
+xcodebuild -project Apps/Capture/MantisCapture.xcodeproj -scheme MantisCapture \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+The Xcode project uses file-system-synchronized groups: files added under `Apps/Capture/MantisCapture/` are picked up without editing `project.pbxproj`. There are no tests or lint setup yet.
+
+## Decisions made
+
+- **Collaboration**: both live co-editing and asynchronous commit-and-merge. USD layers are the unit of ownership and merge.
+- **USD runtime**: full OpenUSD, not Apple's built-in USD support.
+- **Languages**: C++ core, Swift apps. Git is used for code.
+- **Renderer**: RealityKit first, with the intent to later support any Hydra render delegate. Keep the render bridge free of RealityKit assumptions outside its own module.
+- **Alignment (v1)**: indoor, centimetre accuracy.
+- **Interactivity (v1)**: manipulation only. Behaviours and scripting are engine specific and deferred; the core should carry such data without interpreting it.
+- **Hosting**: self-hosted first. Do not foreclose open-sourcing or a cloud-integrated product.
+
+Still open: the version control system for scene content (Git, even with LFS, is ruled out for large content).
+
+## Defining requirements
+
+These shape every design decision and should be weighed in any architectural proposal:
+
+- **USD based**: OpenUSD is the scene representation.
+- **Location aligned**: a scene can be anchored to a real-world physical location.
+- **Multi-user and collaborative**: several users work on the same scene.
+- **Version controlled**: scene changes are tracked and versioned.
+- **Scalable**: in scene size and in number of users and devices.
+- **Cross-platform, multi-device**: shared code must not assume one OS, device class, or input model.

@@ -1,0 +1,95 @@
+import RoomPlan
+import SwiftUI
+
+struct ContentView: View {
+    @State private var model = CaptureModel()
+
+    var body: some View {
+        if RoomCaptureSession.isSupported {
+            ZStack(alignment: .bottom) {
+                Group {
+                    if let meshView = model.meshView {
+                        UIViewHost(view: meshView)
+                    } else {
+                        UIViewHost(view: model.captureView)
+                    }
+                }
+                .ignoresSafeArea()
+                controls
+            }
+            .task {
+                while !Task.isCancelled {
+                    model.refreshSessionStatus()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            .alert("Capture failed", isPresented: errorIsPresented) {
+                Button("OK") { model.errorMessage = nil }
+            } message: {
+                Text(model.errorMessage ?? "")
+            }
+        } else {
+            ContentUnavailableView(
+                "LiDAR required",
+                systemImage: "sensor.tag.radiowaves.forward",
+                description: Text("Scanning needs an iPhone or iPad with a LiDAR sensor.")
+            )
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 12) {
+            Text("Rooms: \(model.rooms.count) · Mesh anchors: \(model.meshAnchorCount)")
+                .font(.footnote.monospacedDigit())
+
+            switch model.phase {
+            case .idle:
+                Button("Scan room") { model.startRoom() }
+            case .scanningRoom:
+                Button("Finish room") { model.finishRoom() }
+            case .scanningMesh:
+                if model.isTrackingNormal {
+                    Button("Finish mesh") { model.finishMeshPass() }
+                } else {
+                    Text("Relocalizing: point at an area you already scanned")
+                        .font(.footnote)
+                }
+            case .processing:
+                ProgressView()
+            case .review:
+                if model.meshView == nil {
+                    Button("Add another room") { model.startRoom() }
+                    Button("Scan mesh") {
+                        Task { await model.startMeshPass() }
+                    }
+                }
+                if model.exportURLs.isEmpty {
+                    Button("Export USD") {
+                        Task { await model.export() }
+                    }
+                } else {
+                    ShareLink("Share USD", items: model.exportURLs)
+                }
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .padding()
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .padding()
+    }
+
+    private var errorIsPresented: Binding<Bool> {
+        Binding(
+            get: { model.errorMessage != nil },
+            set: { if !$0 { model.errorMessage = nil } }
+        )
+    }
+}
+
+private struct UIViewHost<Content: UIView>: UIViewRepresentable {
+    let view: Content
+
+    func makeUIView(context: Context) -> Content { view }
+
+    func updateUIView(_ uiView: Content, context: Context) {}
+}
