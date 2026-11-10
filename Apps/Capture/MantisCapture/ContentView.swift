@@ -39,7 +39,7 @@ struct ContentView: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
-            Text("Rooms: \(model.rooms.count) · Mesh anchors: \(model.meshAnchorCount)")
+            Text("Rooms: \(model.rooms.count) · Mesh anchors: \(model.meshAnchorCount) · Frames: \(model.recordedFrameCount)")
                 .font(.footnote.monospacedDigit())
 
             switch model.phase {
@@ -49,7 +49,9 @@ struct ContentView: View {
                 Button("Finish room") { model.finishRoom() }
             case .scanningMesh:
                 if model.isTrackingNormal {
-                    Button("Finish mesh") { model.finishMeshPass() }
+                    Button("Finish mesh") {
+                        Task { await model.finishMeshPass() }
+                    }
                 } else {
                     Text("Relocalizing: point at an area you already scanned")
                         .font(.footnote)

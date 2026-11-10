@@ -5,12 +5,13 @@ import RoomPlan
 /// Drives a two-pass capture of a space:
 ///
 /// 1. Room pass (detail level 1): multi-room RoomPlan scan, parametric geometry.
-/// 2. Mesh pass (detail level 2): LiDAR scene reconstruction.
+/// 2. Mesh pass (detail level 2): LiDAR scene reconstruction, plus recording
+///    of keyframes (image, depth, pose) as raw input for detail level 3.
 ///
 /// RoomPlan runs the session with meshing off and does not accept it being
 /// turned on mid-scan, hence the separate passes. Both passes use the same
-/// `ARSession`, which is never paused or reset, so everything shares one world
-/// coordinate frame.
+/// `ARSession`; the mesh pass relocalizes into the room pass's coordinate
+/// frame through its world map.
 @MainActor
 @Observable
 final class CaptureModel: NSObject {
@@ -28,6 +29,8 @@ final class CaptureModel: NSObject {
     private(set) var exportURLs: [URL] = []
     /// Number of `ARMeshAnchor`s currently in the shared session.
     private(set) var meshAnchorCount = 0
+    /// Number of keyframes recorded in the mesh pass.
+    private(set) var recordedFrameCount = 0
     /// False while ARKit is still relocalizing into the room pass's coordinate frame.
     private(set) var isTrackingNormal = true
     var errorMessage: String?
@@ -39,6 +42,16 @@ final class CaptureModel: NSObject {
     private(set) var meshView: ARSCNView?
     private let meshRenderer = MeshRenderer()
     private var diagnostics = CaptureDiagnostics()
+
+    /// Everything from this scan is written here: keyframes during the mesh pass, USD on export.
+    private let scanFolder = URL.documentsDirectory.appending(path: "Scan-\(Int(Date.now.timeIntervalSince1970))")
+    private var frameRecorder: FrameRecorder?
+    private var keyframeTask: Task<Void, Never>?
+    private var lastKeyframeTransform: simd_float4x4?
+    /// Keyframes handed to the recorder but not yet written.
+    private var pendingFrameCount = 0
+    /// Consecutive keyframe checks (every 50 ms) with normal tracking.
+    private var stableTrackingChecks = 0
 
     override init() {
         let arSession = ARSession()
@@ -85,9 +98,24 @@ final class CaptureModel: NSObject {
         let configuration = ARWorldTrackingConfiguration()
         configuration.sceneReconstruction = .mesh
         configuration.initialWorldMap = worldMap
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            configuration.frameSemantics.insert(.sceneDepth)
+        }
         arSession.run(configuration)
         isTrackingNormal = false
         phase = .scanningMesh
+
+        do {
+            frameRecorder = try FrameRecorder(folder: scanFolder.appending(path: "frames"))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        keyframeTask = Task {
+            while !Task.isCancelled {
+                recordKeyframeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
 
         Task {
             for _ in 0..<150 {
@@ -102,18 +130,63 @@ final class CaptureModel: NSObject {
         diagnostics.switchSamples.append(.init(frame))
     }
 
-    func finishMeshPass() {
+    /// Records the current frame if the camera has moved or turned enough
+    /// since the last keyframe, so frames overlap without being near-duplicates.
+    private func recordKeyframeIfNeeded() {
+        guard let frameRecorder, let frame = arSession.currentFrame else { return }
+        guard case .normal = frame.camera.trackingState else {
+            stableTrackingChecks = 0
+            return
+        }
+        // Poses are still settling for a moment after relocalization (the first
+        // keyframe was measured 13 cm off the mesh), so wait about a second.
+        stableTrackingChecks += 1
+        guard stableTrackingChecks > 20, pendingFrameCount < 4 else { return }
+
+        let transform = frame.camera.transform
+        if let last = lastKeyframeTransform {
+            let moved = simd_distance(transform.columns.3, last.columns.3)
+            let turned = acos(min(1, simd_dot(transform.columns.2, last.columns.2)))
+            guard moved > 0.10 || turned > .pi / 18 else { return }
+        }
+        lastKeyframeTransform = transform
+
+        let snapshot = FrameSnapshot(frame)
+        pendingFrameCount += 1
+        Task {
+            do {
+                try await frameRecorder.write(snapshot)
+                recordedFrameCount += 1
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            pendingFrameCount -= 1
+        }
+    }
+
+    func finishMeshPass() async {
+        keyframeTask?.cancel()
         let anchors = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
         meshChunks = anchors.map(MeshChunk.init)
+        phase = .processing
+        // Let in-flight keyframes finish so the index lists them.
+        while pendingFrameCount > 0 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        do {
+            try await frameRecorder?.writeIndex()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
         phase = .review
     }
 
-    /// Writes each captured detail level to its own file in a new folder under Documents.
+    /// Writes each captured detail level to its own file in the scan folder.
     func export() async {
         phase = .processing
         defer { phase = .review }
         do {
-            let folder = URL.documentsDirectory.appending(path: "Scan-\(Int(Date.now.timeIntervalSince1970))")
+            let folder = scanFolder
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var urls: [URL] = []
 
