@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var model = CaptureModel()
+    @State private var isTakingPhoto = false
+    @State private var photo: UIImage?
 
     var body: some View {
         if RoomCaptureSession.isSupported {
@@ -23,6 +25,11 @@ struct ContentView: View {
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
+            .fullScreenCover(isPresented: $isTakingPhoto) {
+                PhotoCamera { photo = $0 }
+                    .ignoresSafeArea()
+            }
+            .sheet(item: $photo) { PhotoSendView(photo: $0) }
             .alert("Capture failed", isPresented: errorIsPresented) {
                 Button("OK") { model.errorMessage = nil }
             } message: {
@@ -45,10 +52,17 @@ struct ContentView: View {
             switch model.phase {
             case .idle:
                 Button("Scan room") { model.startRoom() }
+                if PhotoCamera.isAvailable {
+                    Button("Photo for AommA") { isTakingPhoto = true }
+                }
             case .scanningRoom:
                 Button("Finish room") { model.finishRoom() }
             case .scanningMesh:
                 if model.isTrackingNormal {
+                    if model.isMovingTooFast {
+                        Text("Slow down: recording paused")
+                            .font(.footnote)
+                    }
                     Button("Finish mesh") {
                         Task { await model.finishMeshPass() }
                     }

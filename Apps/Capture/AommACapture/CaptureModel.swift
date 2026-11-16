@@ -31,6 +31,8 @@ final class CaptureModel: NSObject {
     private(set) var meshAnchorCount = 0
     /// Number of keyframes recorded in the mesh pass.
     private(set) var recordedFrameCount = 0
+    /// True while the camera is moving fast enough to blur keyframes, which pauses recording.
+    private(set) var isMovingTooFast = false
     /// False while ARKit is still relocalizing into the room pass's coordinate frame.
     private(set) var isTrackingNormal = true
     var errorMessage: String?
@@ -52,6 +54,11 @@ final class CaptureModel: NSObject {
     private var pendingFrameCount = 0
     /// Consecutive keyframe checks (every 50 ms) with normal tracking.
     private var stableTrackingChecks = 0
+    /// Camera pose at the previous keyframe check, for estimating motion blur.
+    private var previousPose: (time: TimeInterval, transform: simd_float4x4)?
+    /// Largest estimated motion blur, in pixels of the colour image, allowed in a keyframe.
+    /// At 6 the median keyframe of a whole-home scan had 4 pixels of blur, which the splat reproduced.
+    private static let maximumBlur: Float = 2
 
     override init() {
         let arSession = ARSession()
@@ -141,17 +148,26 @@ final class CaptureModel: NSObject {
         // Poses are still settling for a moment after relocalization (the first
         // keyframe was measured 13 cm off the mesh), so wait about a second.
         stableTrackingChecks += 1
-        guard stableTrackingChecks > 20, pendingFrameCount < 4 else { return }
 
         let transform = frame.camera.transform
+        guard let previous = previousPose, frame.timestamp > previous.time else {
+            previousPose = previousPose ?? (frame.timestamp, transform)
+            return
+        }
+        previousPose = (frame.timestamp, transform)
+        let blur = Self.estimatedBlur(from: previous, to: (frame.timestamp, transform), camera: frame.camera)
+        isMovingTooFast = blur > Self.maximumBlur
+        guard !isMovingTooFast, stableTrackingChecks > 20, pendingFrameCount < 4 else { return }
+
         if let last = lastKeyframeTransform {
             let moved = simd_distance(transform.columns.3, last.columns.3)
             let turned = acos(min(1, simd_dot(transform.columns.2, last.columns.2)))
-            guard moved > 0.10 || turned > .pi / 18 else { return }
+            guard moved > 0.05 || turned > .pi / 36 else { return }
         }
         lastKeyframeTransform = transform
 
-        let snapshot = FrameSnapshot(frame)
+        let orientation = meshView?.window?.windowScene?.interfaceOrientation ?? .landscapeRight
+        let snapshot = FrameSnapshot(frame, estimatedBlur: blur, rotation: ImageRotation(orientation))
         pendingFrameCount += 1
         Task {
             do {
@@ -162,6 +178,20 @@ final class CaptureModel: NSObject {
             }
             pendingFrameCount -= 1
         }
+    }
+
+    /// Estimates how many pixels the image smears during the exposure, from the
+    /// camera's turn rate and speed between two poses. Translation is converted
+    /// to image motion assuming surfaces about 2 m away.
+    private static func estimatedBlur(
+        from previous: (time: TimeInterval, transform: simd_float4x4),
+        to current: (time: TimeInterval, transform: simd_float4x4),
+        camera: ARCamera
+    ) -> Float {
+        let elapsed = Float(current.time - previous.time)
+        let speed = simd_distance(current.transform.columns.3, previous.transform.columns.3) / elapsed
+        let turnRate = abs(simd_quatf(previous.transform.inverse * current.transform).angle) / elapsed
+        return camera.intrinsics.columns.0.x * Float(camera.exposureDuration) * (turnRate + speed / 2)
     }
 
     func finishMeshPass() async {

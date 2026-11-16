@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A10000000000000000000006"
-               BuildableName = "MantisCapture.app"
-               BlueprintName = "MantisCapture"
-               ReferencedContainer = "container:MantisCapture.xcodeproj">
+               BuildableName = "AommACapture.app"
+               BlueprintName = "AommACapture"
+               ReferencedContainer = "container:AommACapture.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -44,9 +44,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000006"
-            BuildableName = "MantisCapture.app"
-            BlueprintName = "MantisCapture"
-            ReferencedContainer = "container:MantisCapture.xcodeproj">
+            BuildableName = "AommACapture.app"
+            BlueprintName = "AommACapture"
+            ReferencedContainer = "container:AommACapture.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -61,9 +61,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000006"
-            BuildableName = "MantisCapture.app"
-            BlueprintName = "MantisCapture"
-            ReferencedContainer = "container:MantisCapture.xcodeproj">
+            BuildableName = "AommACapture.app"
+            BlueprintName = "AommACapture"
+            ReferencedContainer = "container:AommACapture.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

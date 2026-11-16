@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The repository is at an early stage: only the iOS capture app exists. Most of what follows describes intent, not existing implementation. Do not assume a component or command exists until it is in the repo, and update this file as decisions are made.
 
-## What Mantis is
+## What AommACapture is
 
-Mantis is a cross-platform, multi-device project for creating, viewing, and modifying an interactive scene that can be aligned to a physical location. It is not a single app: it spans applications, tools, and a framework.
+AommACapture (renamed from Mantis) is a cross-platform, multi-device project for creating, viewing, and modifying an interactive scene that can be aligned to a physical location. It is not a single app: it spans applications, tools, and a framework.
 
 ## Target platforms
 
@@ -28,7 +28,7 @@ All levels must be captured in one world coordinate frame so they line up. `Capt
 
 Capture is two passes because RoomPlan runs its session with LiDAR meshing off (tested on device: no mesh anchors appear, and re-running the session with scene reconstruction during a RoomPlan scan had no effect). The room pass comes first; starting the mesh pass attaches an `ARSCNView` to the shared session, after which no more rooms can be scanned. The mesh view uses SceneKit because RealityKit's `ARView` rendered black on the test device.
 
-During the mesh pass `FrameRecorder` also writes keyframes (JPEG, LiDAR depth, confidence, camera pose and intrinsics; formats documented in `FrameRecorder.swift`) to `frames/` in the scan folder, as raw input for mesh colour and level 3. A keyframe is taken when the camera has moved 10 cm or turned 10 degrees since the last one.
+During the mesh pass `FrameRecorder` also writes keyframes (JPEG, LiDAR depth, confidence, camera pose and intrinsics; formats documented in `FrameRecorder.swift`) to `frames/` in the scan folder, as raw input for mesh colour and level 3. Each keyframe is stored upright for the current interface orientation: `ImageRotation` turns the image, depth, confidence, intrinsics and pose together, so frames stay self-consistent whichever way the device is held. A keyframe is taken when the camera has moved 5 cm or turned 5 degrees since the last one, and only while the estimated motion blur (from turn rate, speed and exposure time) is under `CaptureModel.maximumBlur` pixels.
 
 Export writes one file per level into the scan folder under Documents (`Scan-<timestamp>`): `parametric.usdz` from RoomPlan's built-in export and `mesh.usda` from a hand-written text USD writer (`MeshUSDWriter`). Both are stopgaps: the OpenUSD core is not integrated yet.
 
@@ -38,16 +38,20 @@ Measured alignment between `parametric.usdz` and `mesh.usda` (wall planes versus
 
 The shared Xcode scheme disables Metal API Validation, because RealityKit (used by RoomPlan's view) trips a validation assertion on the 2020 iPad Pro test device.
 
+The scan folder layout, conventions and layer ownership shared with the separate AommA project are specified in `docs/scan-contract.md`. Update it in the same change as any exporter change.
+
+The idle screen also has "Photo for AommA": it takes a plain photo with the system camera (`PhotoCamera`) and `PhotoSendView` posts it as `image/jpeg` to `POST /runs` on AommA's dashboard server (`AommAClient`), which starts `aomma run` on it and answers the run folder name. The server address is typed in the app and the dashboard must listen on a reachable address (`aomma dashboard --host <ip>`). Not yet tied to a scan or its world frame, and no result comes back to the app.
+
 ## Commands
 
 Build the capture app without signing (RoomPlan needs a LiDAR device, so it cannot run in the simulator):
 
 ```sh
-xcodebuild -project Apps/Capture/MantisCapture.xcodeproj -scheme MantisCapture \
+xcodebuild -project Apps/Capture/AommACapture.xcodeproj -scheme AommACapture \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The Xcode project uses file-system-synchronized groups: files added under `Apps/Capture/MantisCapture/` are picked up without editing `project.pbxproj`. There are no tests or lint setup yet.
+The Xcode project uses file-system-synchronized groups: files added under `Apps/Capture/AommACapture/` are picked up without editing `project.pbxproj`. There are no tests or lint setup yet.
 
 ## Decisions made
 

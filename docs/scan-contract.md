@@ -1,0 +1,156 @@
+# Scan and layer contract
+
+Version: 0.1 (draft)
+
+This is the interface between AommACapture (producer of scans) and AommA
+(consumer of scans, producer of generated-object layers). The two projects live
+in separate repositories and share nothing but this contract. Each side writes
+only the files it owns and treats the other's as read-only.
+
+"Current" below means what the capture app writes today. "Planned" marks
+agreed direction that no code produces yet. Verify against the code before
+relying on a planned item.
+
+## Conventions
+
+- **Units**: metres.
+- **Up axis**: +Y (matches RoomPlan and `MeshUSDWriter`: `metersPerUnit = 1`, `upAxis = "Y"`).
+- **Handedness**: right-handed, as in ARKit.
+- **World frame**: every file in a scan is expressed in one ARKit world frame,
+  the one the mesh pass relocalizes into. Layers written by other tools must
+  be in this same frame.
+- **Matrices**: flat arrays of 16 floats, column-major, as in `frames.json` and `diagnostics.json`.
+- **Alignment caveat**: `parametric.usdz` and `mesh.usda` agree to roughly 1 to 2 cm
+  for one room, but 10 to 30 cm across a multi-room scan, not fixable by one
+  rigid transform (see CLAUDE.md). A consumer must not assume the layers
+  line up exactly. Prefer `mesh.usda` where accuracy matters.
+
+## Scan folder
+
+Written under the app's Documents directory as `Scan-<unix timestamp>/`.
+
+```
+Scan-<timestamp>/
+  manifest.json        planned
+  parametric.usdz      level 1: RoomPlan parametric geometry
+  mesh.usda            level 2: LiDAR mesh, one Mesh prim per ARKit chunk
+  diagnostics.json     alignment diagnostics (raw RoomPlan walls, pose samples)
+  frames/
+    frames.json        index of keyframes
+    <nnnnnn>.jpg       colour image, sRGB, upright
+    <nnnnnn>.depth     raw little-endian Float32 metres, row-major, no header
+    <nnnnnn>.conf      raw UInt8 ARConfidenceLevel (0 low, 1 medium, 2 high), row-major
+```
+
+`<nnnnnn>` is a six-digit zero-padded index, shared by a frame's three files.
+`.depth` and `.conf` are absent if the device produced no scene depth.
+
+### `manifest.json` (planned)
+
+Not written yet. It should be added before AommA depends on a scan:
+
+```json
+{
+  "contractVersion": "0.1",
+  "scanId": "Scan-1760000000",
+  "createdAt": "2026-11-16T12:00:00Z",
+  "producer": { "app": "AommACapture", "version": "0.1.0", "device": "iPad8,xx" },
+  "files": { "parametric": "parametric.usdz", "mesh": "mesh.usda", "frames": "frames/frames.json" }
+}
+```
+
+A consumer must reject a manifest whose major `contractVersion` it does not
+know, and ignore unknown fields. Until the manifest exists, treat a scan with
+no `manifest.json` as version 0.1.
+
+### `frames/frames.json`
+
+A JSON array, one object per keyframe (`RecordedFrame` in `FrameRecorder.swift`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | base name of the frame's files |
+| `timestamp` | number | ARKit frame timestamp, seconds |
+| `transform` | 16 floats | camera-to-world, column-major, in the scan's world frame |
+| `intrinsics` | 9 floats | 3x3 intrinsics, column-major, in pixels of the colour image |
+| `exposureDuration` | number | seconds |
+| `estimatedBlur` | number | estimated motion blur in colour-image pixels |
+| `imageSize` | [w, h] | colour image size |
+| `depthSize` | [w, h] | depth and confidence size; empty array if no depth |
+
+Camera axes: x right, y up, looking down -z, relative to the stored (upright)
+image. Image, depth, confidence, intrinsics and pose are rotated together, so
+each frame is self-consistent. The depth map is lower resolution than the
+image: scale intrinsics by `depthSize / imageSize` to unproject it.
+
+### `diagnostics.json`
+
+Debug data for checking alignment (`CaptureDiagnostics`): `rawWalls` (per room,
+each wall's `transform` and `dimensions` as RoomPlan returned them) and
+`switchSamples` (camera poses across the pass change). Consumers should not
+depend on it.
+
+### USD files
+
+- `parametric.usdz`: RoomPlan's built-in export. Its prim structure is
+  RoomPlan's, not ours; do not rely on prim names yet.
+- `mesh.usda`: `/Mesh` Xform containing `Mesh` prims `Chunk_<index>`, with
+  points already in world space. Y up, metres.
+
+Both are stopgaps until the OpenUSD core replaces them; the file names and the
+conventions above are what to rely on.
+
+## Layers
+
+AommACapture treats USD layers as the unit of ownership and merge. Each layer
+has one writer.
+
+| Layer | Writer | Reader | Status |
+| --- | --- | --- | --- |
+| `parametric.usdz`, `mesh.usda` | AommACapture | AommA | current |
+| `aomma.usda` | AommA | AommACapture | planned |
+| `edits.usda` | AommACapture | AommA | planned |
+
+Composition order, strongest first: `edits.usda`, `aomma.usda`, scan layers.
+A user edit therefore always wins over generated content, and a re-run of
+AommA never overwrites `edits.usda`.
+
+### `aomma.usda` (planned)
+
+Generated objects, laid out in the scan's world frame (same units, up axis and
+origin). Each generated prim, and the layer's root, carries provenance as USD
+`customData`:
+
+```
+customData = {
+    string aomma:runId = "<run folder name>"
+    string aomma:source = "<source image or scan id>"
+    string aomma:contractVersion = "0.1"
+}
+```
+
+Each object prim's own `customData` adds `aomma:objectId`, a stable ID that
+survives re-runs when AommA regenerates the same object, so edits can refer to it.
+
+### `edits.usda` (planned)
+
+Overrides written by the user in AommACapture: moved, deleted or approved
+prims, authored as `over` on the `aomma.usda` prim paths. AommA reads it as
+hard constraints on the next run and must not write it.
+
+## Compatibility
+
+- Additive changes (new optional fields, new files) bump the minor version.
+- Changed or removed fields, or changed conventions (units, axes, frames), bump the major version.
+- Test fixture: one real scan folder, kept small, is checked in under
+  `fixtures/` in this repo (planned). AommA's tests should load a copy, and
+  this repo's exporter should be checked against the same layout.
+
+## Open questions
+
+- Where the canonical copy of this document lives once AommA depends on it
+  (this repo for now).
+- Whether the world frame should be anchored to a real-world location (the
+  Location aligned requirement) before the first consumer, and how that is recorded in the manifest.
+- Whether `parametric.usdz` and `mesh.usda` stay separate files or become
+  variants of one layered scene.

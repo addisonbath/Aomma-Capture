@@ -7,13 +7,13 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		A10000000000000000000001 /* MantisCapture.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MantisCapture.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000001 /* AommACapture.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AommACapture.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		A10000000000000000000002 /* MantisCapture */ = {
+		A10000000000000000000002 /* AommACapture */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = MantisCapture;
+			path = AommACapture;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -32,7 +32,7 @@
 		A10000000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000002 /* MantisCapture */,
+				A10000000000000000000002 /* AommACapture */,
 				A10000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -40,7 +40,7 @@
 		A10000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000001 /* MantisCapture.app */,
+				A10000000000000000000001 /* AommACapture.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -48,9 +48,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		A10000000000000000000006 /* MantisCapture */ = {
+		A10000000000000000000006 /* AommACapture */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A1000000000000000000000C /* Build configuration list for PBXNativeTarget "MantisCapture" */;
+			buildConfigurationList = A1000000000000000000000C /* Build configuration list for PBXNativeTarget "AommACapture" */;
 			buildPhases = (
 				A10000000000000000000007 /* Sources */,
 				A10000000000000000000003 /* Frameworks */,
@@ -61,11 +61,11 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A10000000000000000000002 /* MantisCapture */,
+				A10000000000000000000002 /* AommACapture */,
 			);
-			name = MantisCapture;
-			productName = MantisCapture;
-			productReference = A10000000000000000000001 /* MantisCapture.app */;
+			name = AommACapture;
+			productName = AommACapture;
+			productReference = A10000000000000000000001 /* AommACapture.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -77,7 +77,7 @@
 				BuildIndependentTargetsInParallel = 1;
 				LastUpgradeCheck = 2720;
 			};
-			buildConfigurationList = A1000000000000000000000D /* Build configuration list for PBXProject "MantisCapture" */;
+			buildConfigurationList = A1000000000000000000000D /* Build configuration list for PBXProject "AommACapture" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -90,7 +90,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				A10000000000000000000006 /* MantisCapture */,
+				A10000000000000000000006 /* AommACapture */,
 			);
 		};
 /* End PBXProject section */
@@ -213,18 +213,21 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Mantis Capture";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "AommA Capture";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Mantis uses the camera and LiDAR sensor to scan your space.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "AommA Capture uses the camera and LiDAR sensor to scan your space.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "AommA Capture sends photos to your AommA server on the local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.addisonbath.mantis.capture;
+				PRODUCT_BUNDLE_IDENTIFIER = com.addisonbath.aomma.capture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -238,18 +241,21 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Mantis Capture";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "AommA Capture";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Mantis uses the camera and LiDAR sensor to scan your space.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "AommA Capture uses the camera and LiDAR sensor to scan your space.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "AommA Capture sends photos to your AommA server on the local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.addisonbath.mantis.capture;
+				PRODUCT_BUNDLE_IDENTIFIER = com.addisonbath.aomma.capture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -258,7 +264,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		A1000000000000000000000C /* Build configuration list for PBXNativeTarget "MantisCapture" */ = {
+		A1000000000000000000000C /* Build configuration list for PBXNativeTarget "AommACapture" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A1000000000000000000000E /* Debug */,
@@ -267,7 +273,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A1000000000000000000000D /* Build configuration list for PBXProject "MantisCapture" */ = {
+		A1000000000000000000000D /* Build configuration list for PBXProject "AommACapture" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A1000000000000000000000A /* Debug */,

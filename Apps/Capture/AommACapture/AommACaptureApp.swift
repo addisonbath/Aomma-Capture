@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct MantisCaptureApp: App {
+struct AommACaptureApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

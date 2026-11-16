@@ -7,11 +7,15 @@ struct RecordedFrame: Codable, Sendable {
     var name: String
     var timestamp: TimeInterval
     /// Camera-to-world transform, column-major, in the scan's world frame.
-    /// ARKit camera axes: x right, y up, looking down -z, with the image in
-    /// sensor (landscape) orientation.
+    /// ARKit camera axes relative to the stored image: x right, y up, looking
+    /// down -z. Images are stored upright for how the device was held.
     var transform: [Float]
     /// 3x3 camera intrinsics, column-major, in pixels of the colour image.
     var intrinsics: [Float]
+    /// Exposure time of the colour image, in seconds.
+    var exposureDuration: TimeInterval
+    /// Estimated motion blur in pixels of the colour image when it was taken.
+    var estimatedBlur: Float
     /// Width and height of the colour image.
     var imageSize: [Int]
     /// Width and height of the depth and confidence maps; empty if there is no depth.
@@ -26,14 +30,20 @@ struct FrameSnapshot: @unchecked Sendable {
     var timestamp: TimeInterval
     var transform: simd_float4x4
     var intrinsics: simd_float3x3
+    var exposureDuration: TimeInterval
+    var estimatedBlur: Float
+    var rotation: ImageRotation
 
-    init(_ frame: ARFrame) {
+    init(_ frame: ARFrame, estimatedBlur: Float, rotation: ImageRotation) {
         image = frame.capturedImage
         depth = frame.sceneDepth?.depthMap
         confidence = frame.sceneDepth?.confidenceMap
         timestamp = frame.timestamp
         transform = frame.camera.transform
         intrinsics = frame.camera.intrinsics
+        exposureDuration = frame.camera.exposureDuration
+        self.estimatedBlur = estimatedBlur
+        self.rotation = rotation
     }
 }
 
@@ -54,31 +64,38 @@ actor FrameRecorder {
     }
 
     func write(_ snapshot: FrameSnapshot) throws {
+        let rotation = snapshot.rotation
+        let imageWidth = CVPixelBufferGetWidth(snapshot.image)
+        let imageHeight = CVPixelBufferGetHeight(snapshot.image)
         let name = String(format: "%06d", frames.count)
         try context.writeJPEGRepresentation(
-            of: CIImage(cvPixelBuffer: snapshot.image),
+            of: CIImage(cvPixelBuffer: snapshot.image).oriented(rotation.imageOrientation),
             to: folder.appending(path: "\(name).jpg"),
             colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.85]
+            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95]
         )
 
         var depthSize: [Int] = []
         if let depth = snapshot.depth {
-            try Self.pixels(of: depth, bytesPerPixel: 4).write(to: folder.appending(path: "\(name).depth"))
-            depthSize = [CVPixelBufferGetWidth(depth), CVPixelBufferGetHeight(depth)]
+            try Self.pixels(of: depth, bytesPerPixel: 4, rotation: rotation).write(to: folder.appending(path: "\(name).depth"))
+            let size = rotation.size(width: CVPixelBufferGetWidth(depth), height: CVPixelBufferGetHeight(depth))
+            depthSize = [size.width, size.height]
         }
         if let confidence = snapshot.confidence {
-            try Self.pixels(of: confidence, bytesPerPixel: 1).write(to: folder.appending(path: "\(name).conf"))
+            try Self.pixels(of: confidence, bytesPerPixel: 1, rotation: rotation).write(to: folder.appending(path: "\(name).conf"))
         }
 
-        let t = snapshot.transform
-        let k = snapshot.intrinsics
+        let t = rotation.transform(snapshot.transform)
+        let k = rotation.intrinsics(snapshot.intrinsics, width: Float(imageWidth), height: Float(imageHeight))
+        let imageSize = rotation.size(width: imageWidth, height: imageHeight)
         frames.append(RecordedFrame(
             name: name,
             timestamp: snapshot.timestamp,
             transform: [t.columns.0, t.columns.1, t.columns.2, t.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] },
             intrinsics: [k.columns.0, k.columns.1, k.columns.2].flatMap { [$0.x, $0.y, $0.z] },
-            imageSize: [CVPixelBufferGetWidth(snapshot.image), CVPixelBufferGetHeight(snapshot.image)],
+            exposureDuration: snapshot.exposureDuration,
+            estimatedBlur: snapshot.estimatedBlur,
+            imageSize: [imageSize.width, imageSize.height],
             depthSize: depthSize
         ))
     }
@@ -88,16 +105,24 @@ actor FrameRecorder {
         try JSONEncoder().encode(frames).write(to: folder.appending(path: "frames.json"))
     }
 
-    /// Copies a single-plane pixel buffer's rows without any row padding.
-    private static func pixels(of buffer: CVPixelBuffer, bytesPerPixel: Int) -> Data {
+    /// Copies a single-plane pixel buffer, rotated, as tightly packed rows.
+    private static func pixels(of buffer: CVPixelBuffer, bytesPerPixel: Int, rotation: ImageRotation) -> Data {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return Data() }
-        let rowLength = CVPixelBufferGetWidth(buffer) * bytesPerPixel
+        let sourceWidth = CVPixelBufferGetWidth(buffer)
+        let sourceHeight = CVPixelBufferGetHeight(buffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-        var data = Data(capacity: rowLength * CVPixelBufferGetHeight(buffer))
-        for row in 0..<CVPixelBufferGetHeight(buffer) {
-            data.append(Data(bytes: base + row * bytesPerRow, count: rowLength))
+        let size = rotation.size(width: sourceWidth, height: sourceHeight)
+        var data = Data(count: size.width * size.height * bytesPerPixel)
+        data.withUnsafeMutableBytes { output in
+            for y in 0..<size.height {
+                for x in 0..<size.width {
+                    let source = rotation.sourcePixel(x: x, y: y, sourceWidth: sourceWidth, sourceHeight: sourceHeight)
+                    output.baseAddress!.advanced(by: (y * size.width + x) * bytesPerPixel)
+                        .copyMemory(from: base + source.y * bytesPerRow + source.x * bytesPerPixel, byteCount: bytesPerPixel)
+                }
+            }
         }
         return data
     }
