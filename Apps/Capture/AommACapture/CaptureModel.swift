@@ -6,7 +6,8 @@ import RoomPlan
 ///
 /// 1. Room pass (detail level 1): multi-room RoomPlan scan, parametric geometry.
 /// 2. Mesh pass (detail level 2): LiDAR scene reconstruction, plus recording
-///    of keyframes (image, depth, pose) as raw input for detail level 3.
+///    of keyframes (image, depth, pose) as raw input for detail level 3, and
+///    of test shots taken on demand as ground truth for AommA.
 ///
 /// RoomPlan runs the session with meshing off and does not accept it being
 /// turned on mid-scan, hence the separate passes. Both passes use the same
@@ -31,6 +32,14 @@ final class CaptureModel: NSObject {
     private(set) var meshAnchorCount = 0
     /// Number of keyframes recorded in the mesh pass.
     private(set) var recordedFrameCount = 0
+    /// Number of test shots taken in the mesh pass.
+    private(set) var shotCount = 0
+    /// True from pressing "Test shot" until the shot is written.
+    private(set) var isTakingShot = false
+    /// Brief confirmation after a shot is saved, cleared after a few seconds.
+    private(set) var shotMessage: String?
+    /// Label stored with the next test shot, kept between shots.
+    var shotLabel = ""
     /// True while the camera is moving fast enough to blur keyframes, which pauses recording.
     private(set) var isMovingTooFast = false
     /// False while ARKit is still relocalizing into the room pass's coordinate frame.
@@ -45,9 +54,11 @@ final class CaptureModel: NSObject {
     private let meshRenderer = MeshRenderer()
     private var diagnostics = CaptureDiagnostics()
 
-    /// Everything from this scan is written here: keyframes during the mesh pass, USD on export.
-    private let scanFolder = URL.documentsDirectory.appending(path: "Scan-\(Int(Date.now.timeIntervalSince1970))")
+    private let startDate = Date.now
+    /// Everything from this scan is written here: keyframes and shots during the mesh pass, the rest on export.
+    private let scanFolder: URL
     private var frameRecorder: FrameRecorder?
+    private var shotRecorder: ShotRecorder?
     private var keyframeTask: Task<Void, Never>?
     private var lastKeyframeTransform: simd_float4x4?
     /// Keyframes handed to the recorder but not yet written.
@@ -64,6 +75,7 @@ final class CaptureModel: NSObject {
         let arSession = ARSession()
         self.arSession = arSession
         self.captureView = RoomCaptureView(frame: .zero, arSession: arSession)
+        scanFolder = URL.documentsDirectory.appending(path: "Scan-\(Int(startDate.timeIntervalSince1970))")
         super.init()
         captureView.captureSession.delegate = self
     }
@@ -108,12 +120,17 @@ final class CaptureModel: NSObject {
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             configuration.frameSemantics.insert(.sceneDepth)
         }
+        // Lets test shots be full-resolution stills.
+        if let videoFormat = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
+            configuration.videoFormat = videoFormat
+        }
         arSession.run(configuration)
         isTrackingNormal = false
         phase = .scanningMesh
 
         do {
             frameRecorder = try FrameRecorder(folder: scanFolder.appending(path: "frames"))
+            shotRecorder = try ShotRecorder(folder: scanFolder.appending(path: "shots"))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -166,8 +183,7 @@ final class CaptureModel: NSObject {
         }
         lastKeyframeTransform = transform
 
-        let orientation = meshView?.window?.windowScene?.interfaceOrientation ?? .landscapeRight
-        let snapshot = FrameSnapshot(frame, estimatedBlur: blur, rotation: ImageRotation(orientation))
+        let snapshot = FrameSnapshot(frame, estimatedBlur: blur, rotation: rotation(for: transform))
         pendingFrameCount += 1
         Task {
             do {
@@ -177,6 +193,77 @@ final class CaptureModel: NSObject {
                 errorMessage = error.localizedDescription
             }
             pendingFrameCount -= 1
+        }
+    }
+
+    /// Turns stored images upright from gravity, falling back to the interface
+    /// orientation when the camera points nearly straight up or down.
+    private func rotation(for transform: simd_float4x4) -> ImageRotation {
+        let orientation = meshView?.window?.windowScene?.interfaceOrientation ?? .landscapeRight
+        return ImageRotation(transform: transform, orientation: orientation)
+    }
+
+    /// Takes a full-resolution still with its pose, intrinsics and LiDAR depth
+    /// and writes it to the scan's `shots/` folder.
+    func takeTestShot() async {
+        guard let shotRecorder, !isTakingShot else { return }
+        // Same settling time after relocalization as for keyframes.
+        guard stableTrackingChecks > 20 else {
+            shotMessage = "Hold on: tracking is still settling"
+            return
+        }
+        isTakingShot = true
+        defer { isTakingShot = false }
+
+        guard let current = arSession.currentFrame else { return }
+        let frame: ARFrame
+        let highResolution: Bool
+        do {
+            frame = try await arSession.captureHighResolutionFrame()
+            highResolution = true
+        } catch {
+            frame = current
+            highResolution = false
+        }
+        // The high-resolution frame may carry no depth; then use the latest video frame's.
+        let depthFrame = frame.sceneDepth == nil ? (arSession.currentFrame ?? current) : frame
+
+        var blur: Float = 0
+        if let previousPose, frame.timestamp > previousPose.time {
+            blur = Self.estimatedBlur(from: previousPose, to: (frame.timestamp, frame.camera.transform), camera: frame.camera)
+        }
+        let snapshot = FrameSnapshot(frame, depthFrame: depthFrame, estimatedBlur: blur, rotation: rotation(for: frame.camera.transform))
+        let trackingState = String(describing: frame.camera.trackingState)
+        let worldMappingStatus = Self.name(of: frame.worldMappingStatus)
+        do {
+            try await shotRecorder.write(
+                snapshot,
+                label: shotLabel,
+                highResolution: highResolution,
+                depthTimestamp: depthFrame.timestamp,
+                depthTransform: depthFrame.camera.transform,
+                trackingState: trackingState,
+                worldMappingStatus: worldMappingStatus
+            )
+            shotCount = await shotRecorder.count
+            let message = "Saved shot \(shotCount)" + (highResolution ? "" : " (video resolution)")
+            shotMessage = message
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                if shotMessage == message { shotMessage = nil }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func name(of status: ARFrame.WorldMappingStatus) -> String {
+        switch status {
+        case .notAvailable: "notAvailable"
+        case .limited: "limited"
+        case .extending: "extending"
+        case .mapped: "mapped"
+        @unknown default: "unknown"
         }
     }
 
@@ -199,8 +286,8 @@ final class CaptureModel: NSObject {
         let anchors = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
         meshChunks = anchors.map(MeshChunk.init)
         phase = .processing
-        // Let in-flight keyframes finish so the index lists them.
-        while pendingFrameCount > 0 {
+        // Let in-flight keyframes and shots finish so the indexes list them.
+        while pendingFrameCount > 0 || isTakingShot {
             try? await Task.sleep(for: .milliseconds(50))
         }
         do {
@@ -208,11 +295,13 @@ final class CaptureModel: NSObject {
         } catch {
             errorMessage = error.localizedDescription
         }
-        phase = .review
+        await export()
     }
 
     /// Writes each captured detail level to its own file in the scan folder.
-    func export() async {
+    /// Runs after every room and after the mesh pass, so the folder is always
+    /// complete for what has been captured so far.
+    private func export() async {
         phase = .processing
         defer { phase = .review }
         do {
@@ -221,6 +310,12 @@ final class CaptureModel: NSObject {
             var urls: [URL] = []
 
             if !rooms.isEmpty {
+                // RoomPlan's own rooms in ARKit world space, the frame of the
+                // keyframe and shot poses, before StructureBuilder places them.
+                let roomsURL = folder.appending(path: "rooms.json")
+                try JSONEncoder().encode(rooms).write(to: roomsURL)
+                urls.append(roomsURL)
+
                 // Builders are not Sendable, so each call gets its own.
                 let structureBuilder = StructureBuilder(options: [.beautifyObjects])
                 let structure = try await structureBuilder.capturedStructure(from: rooms)
@@ -241,10 +336,57 @@ final class CaptureModel: NSObject {
             try JSONEncoder().encode(diagnostics).write(to: diagnosticsURL)
             urls.append(diagnosticsURL)
 
+            let captureURL = folder.appending(path: "capture.json")
+            try await captureInfo().write(to: captureURL)
+            urls.append(captureURL)
+
             exportURLs = urls
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Contents of `capture.json`: what made the scan and what it holds.
+    private func captureInfo() async throws -> Data {
+        struct App: Encodable { var version: String; var build: String }
+        struct Info: Encodable {
+            var app: App
+            var device: String
+            var os: String
+            var created: Date
+            var rooms: Int
+            var shots: Int
+            var keyframes: Int
+            var files: [String]
+        }
+
+        var machine = utsname()
+        uname(&machine)
+        let device = withUnsafeBytes(of: machine.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let bundle = Bundle.main.infoDictionary ?? [:]
+        // Everything in the scan folder, including keyframes and shots, except this file.
+        var files: [String] = []
+        let enumerator = FileManager.default.enumerator(atPath: scanFolder.path(percentEncoded: false))
+        while let path = enumerator?.nextObject() as? String {
+            if enumerator?.fileAttributes?[.type] as? FileAttributeType == .typeRegular, path != "capture.json" {
+                files.append(path)
+            }
+        }
+        files.sort()
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(Info(
+            app: App(version: bundle["CFBundleShortVersionString"] as? String ?? "", build: bundle["CFBundleVersion"] as? String ?? ""),
+            device: device,
+            os: UIDevice.current.systemVersion,
+            created: startDate,
+            rooms: rooms.count,
+            shots: await shotRecorder?.count ?? 0,
+            keyframes: recordedFrameCount,
+            files: files
+        ))
     }
 
     func refreshSessionStatus() {
@@ -263,8 +405,10 @@ final class CaptureModel: NSObject {
             rooms.append(try await roomBuilder.capturedRoom(from: data))
         } catch {
             errorMessage = error.localizedDescription
+            phase = rooms.isEmpty ? .idle : .review
+            return
         }
-        phase = rooms.isEmpty ? .idle : .review
+        await export()
     }
 }
 

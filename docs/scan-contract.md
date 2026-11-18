@@ -1,6 +1,6 @@
 # Scan and layer contract
 
-Version: 0.1 (draft)
+Version: 0.2 (draft)
 
 This is the interface between AommACapture (producer of scans) and AommA
 (consumer of scans, producer of generated-object layers). The two projects live
@@ -19,7 +19,9 @@ relying on a planned item.
 - **World frame**: every file in a scan is expressed in one ARKit world frame,
   the one the mesh pass relocalizes into. Layers written by other tools must
   be in this same frame.
-- **Matrices**: flat arrays of 16 floats, column-major, as in `frames.json` and `diagnostics.json`.
+- **Matrices**: flat arrays of 16 floats, column-major, as in `frames.json`,
+  `shots.json` and `diagnostics.json`. `rooms.json` is RoomPlan's own encoding
+  of `CapturedRoom`; read its matrices as column-major, flat or as four columns.
 - **Alignment caveat**: `parametric.usdz` and `mesh.usda` agree to roughly 1 to 2 cm
   for one room, but 10 to 30 cm across a multi-room scan, not fixable by one
   rigid transform (see CLAUDE.md). A consumer must not assume the layers
@@ -32,7 +34,9 @@ Written under the app's Documents directory as `Scan-<unix timestamp>/`.
 ```
 Scan-<timestamp>/
   manifest.json        planned
+  capture.json         what made the scan and what it holds
   parametric.usdz      level 1: RoomPlan parametric geometry
+  rooms.json           RoomPlan's CapturedRoom array, raw, in ARKit world space
   mesh.usda            level 2: LiDAR mesh, one Mesh prim per ARKit chunk
   diagnostics.json     alignment diagnostics (raw RoomPlan walls, pose samples)
   frames/
@@ -40,10 +44,19 @@ Scan-<timestamp>/
     <nnnnnn>.jpg       colour image, sRGB, upright
     <nnnnnn>.depth     raw little-endian Float32 metres, row-major, no header
     <nnnnnn>.conf      raw UInt8 ARConfidenceLevel (0 low, 1 medium, 2 high), row-major
+  shots/
+    shots.json         index of test shots
+    <nnn>.jpg          full-resolution still, sRGB, upright, quality 0.95
+    <nnn>.depth        as for keyframes
+    <nnn>.conf         as for keyframes
 ```
 
-`<nnnnnn>` is a six-digit zero-padded index, shared by a frame's three files.
-`.depth` and `.conf` are absent if the device produced no scene depth.
+`<nnnnnn>` is a six-digit zero-padded index, shared by a frame's three files;
+shots use a three-digit index the same way. `.depth` and `.conf` are absent if
+the device produced no scene depth. `frames/` and `shots/` are written during
+the mesh pass; the files at the top level are written on export, which the
+app does automatically after each room and after the mesh pass, overwriting
+the previous export.
 
 ### `manifest.json` (planned)
 
@@ -62,6 +75,30 @@ Not written yet. It should be added before AommA depends on a scan:
 A consumer must reject a manifest whose major `contractVersion` it does not
 know, and ignore unknown fields. Until the manifest exists, treat a scan with
 no `manifest.json` as version 0.1.
+
+### `capture.json`
+
+Written on every export (`captureInfo()` in `CaptureModel.swift`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `app` | object | `version` (`CFBundleShortVersionString`) and `build` (`CFBundleVersion`) |
+| `device` | string | model identifier, e.g. "iPhone16,1" |
+| `os` | string | iOS version |
+| `created` | string | the scan's start time, ISO 8601 |
+| `rooms` | number | rooms in `rooms.json` |
+| `shots` | number | entries in `shots/shots.json` |
+| `keyframes` | number | entries in `frames/frames.json` |
+| `files` | [string] | every file in the scan folder at export, relative to it, except `capture.json` |
+
+### `rooms.json`
+
+The `[CapturedRoom]` array from RoomPlan, encoded with `JSONEncoder`, before
+`StructureBuilder` places the rooms. Walls, doors, windows, openings and
+objects carry their transform, dimensions and category, in ARKit world space:
+the same space as keyframe and shot poses. Each room may still be in its own
+frame (see the alignment caveat); with a single RoomPlan run there is one.
+Prefer this to `parametric.usdz` for measurements.
 
 ### `frames/frames.json`
 
@@ -82,6 +119,33 @@ Camera axes: x right, y up, looking down -z, relative to the stored (upright)
 image. Image, depth, confidence, intrinsics and pose are rotated together, so
 each frame is self-consistent. The depth map is lower resolution than the
 image: scale intrinsics by `depthSize / imageSize` to unproject it.
+
+"Upright" is chosen from gravity: the rotation that puts world up (+Y) nearest
+the top of the image. When the camera points within 15 degrees of straight up
+or down, it falls back to the interface orientation. Scans made before
+version 0.2 used the interface orientation only, and some came out sideways.
+
+### `shots/shots.json`
+
+Test shots: stills taken on demand during the mesh pass, from where a person
+would take a photo, as ground truth for AommA. A JSON array; each object has
+every field of `frames.json`, with the same conventions, plus:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `label` | string | short description typed in the app, or "" |
+| `highResolution` | bool | whether `captureHighResolutionFrame` gave the image; if false it is the video frame |
+| `depthTimestamp` | number | timestamp of the frame the depth and confidence came from |
+| `depthTransform` | 16 floats | that frame's camera-to-world transform, turned like the image |
+| `rotation` | string | rotation applied: "none", "clockwise", "half", "counterclockwise" |
+| `trackingState` | string | ARKit tracking state when taken |
+| `worldMappingStatus` | string | "notAvailable", "limited", "extending" or "mapped" |
+
+A high-resolution frame often has no depth of its own, so the depth may come
+from the latest video frame: `timestamp` and `depthTimestamp` then differ, and
+the depth should be unprojected with `depthTransform`, not `transform`. Both
+frames come from the same camera, so `intrinsics` scaled by
+`depthSize / imageSize` apply to the depth.
 
 ### `diagnostics.json`
 

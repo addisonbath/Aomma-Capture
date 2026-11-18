@@ -30,6 +30,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
             }
             .sheet(item: $photo) { PhotoSendView(photo: $0) }
+
             .alert("Capture failed", isPresented: errorIsPresented) {
                 Button("OK") { model.errorMessage = nil }
             } message: {
@@ -46,7 +47,7 @@ struct ContentView: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
-            Text("Rooms: \(model.rooms.count) · Mesh anchors: \(model.meshAnchorCount) · Frames: \(model.recordedFrameCount)")
+            Text("Rooms: \(model.rooms.count) · Mesh anchors: \(model.meshAnchorCount) · Frames: \(model.recordedFrameCount) · Shots: \(model.shotCount)")
                 .font(.footnote.monospacedDigit())
 
             switch model.phase {
@@ -63,8 +64,22 @@ struct ContentView: View {
                         Text("Slow down: recording paused")
                             .font(.footnote)
                     }
-                    Button("Finish mesh") {
-                        Task { await model.finishMeshPass() }
+                    if let message = model.shotMessage {
+                        Text(message)
+                            .font(.footnote)
+                    }
+                    TextField("Shot label (optional)", text: $model.shotLabel)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 260)
+                    HStack {
+                        Button("Test shot") {
+                            Task { await model.takeTestShot() }
+                        }
+                        .disabled(model.isMovingTooFast || model.isTakingShot)
+                        Button("Finish mesh") {
+                            Task { await model.finishMeshPass() }
+                        }
+                        .disabled(model.isTakingShot)
                     }
                 } else {
                     Text("Relocalizing: point at an area you already scanned")
@@ -79,12 +94,12 @@ struct ContentView: View {
                         Task { await model.startMeshPass() }
                     }
                 }
-                if model.exportURLs.isEmpty {
-                    Button("Export USD") {
-                        Task { await model.export() }
-                    }
-                } else {
+                if !model.exportURLs.isEmpty {
                     ShareLink("Share USD", items: model.exportURLs)
+                }
+                // Once the mesh pass has taken over the session this scan cannot grow, so offer a fresh one.
+                if model.meshView != nil {
+                    Button("New scan", action: startNewScan)
                 }
             }
         }
@@ -92,6 +107,12 @@ struct ContentView: View {
         .padding()
         .background(.regularMaterial, in: .rect(cornerRadius: 16))
         .padding()
+    }
+
+    /// Replaces the model, which gives a new session, scan folder and room view.
+    private func startNewScan() {
+        model.arSession.pause()
+        model = CaptureModel()
     }
 
     private var errorIsPresented: Binding<Bool> {

@@ -34,10 +34,12 @@ struct FrameSnapshot: @unchecked Sendable {
     var estimatedBlur: Float
     var rotation: ImageRotation
 
-    init(_ frame: ARFrame, estimatedBlur: Float, rotation: ImageRotation) {
+    /// Depth and confidence come from `depthFrame`, by default `frame` itself.
+    init(_ frame: ARFrame, depthFrame: ARFrame? = nil, estimatedBlur: Float, rotation: ImageRotation) {
+        let depthFrame = depthFrame ?? frame
         image = frame.capturedImage
-        depth = frame.sceneDepth?.depthMap
-        confidence = frame.sceneDepth?.confidenceMap
+        depth = depthFrame.sceneDepth?.depthMap
+        confidence = depthFrame.sceneDepth?.confidenceMap
         timestamp = frame.timestamp
         transform = frame.camera.transform
         intrinsics = frame.camera.intrinsics
@@ -64,10 +66,20 @@ actor FrameRecorder {
     }
 
     func write(_ snapshot: FrameSnapshot) throws {
+        frames.append(try Self.write(snapshot, name: String(format: "%06d", frames.count), to: folder, context: context))
+    }
+
+    /// Writes the index of all frames recorded so far.
+    func writeIndex() throws {
+        try JSONEncoder().encode(frames).write(to: folder.appending(path: "frames.json"))
+    }
+
+    /// Writes a snapshot's image, depth and confidence files to `folder` and
+    /// returns its metadata. Shared with `ShotRecorder`.
+    static func write(_ snapshot: FrameSnapshot, name: String, to folder: URL, context: CIContext) throws -> RecordedFrame {
         let rotation = snapshot.rotation
         let imageWidth = CVPixelBufferGetWidth(snapshot.image)
         let imageHeight = CVPixelBufferGetHeight(snapshot.image)
-        let name = String(format: "%06d", frames.count)
         try context.writeJPEGRepresentation(
             of: CIImage(cvPixelBuffer: snapshot.image).oriented(rotation.imageOrientation),
             to: folder.appending(path: "\(name).jpg"),
@@ -77,32 +89,26 @@ actor FrameRecorder {
 
         var depthSize: [Int] = []
         if let depth = snapshot.depth {
-            try Self.pixels(of: depth, bytesPerPixel: 4, rotation: rotation).write(to: folder.appending(path: "\(name).depth"))
+            try pixels(of: depth, bytesPerPixel: 4, rotation: rotation).write(to: folder.appending(path: "\(name).depth"))
             let size = rotation.size(width: CVPixelBufferGetWidth(depth), height: CVPixelBufferGetHeight(depth))
             depthSize = [size.width, size.height]
         }
         if let confidence = snapshot.confidence {
-            try Self.pixels(of: confidence, bytesPerPixel: 1, rotation: rotation).write(to: folder.appending(path: "\(name).conf"))
+            try pixels(of: confidence, bytesPerPixel: 1, rotation: rotation).write(to: folder.appending(path: "\(name).conf"))
         }
 
-        let t = rotation.transform(snapshot.transform)
         let k = rotation.intrinsics(snapshot.intrinsics, width: Float(imageWidth), height: Float(imageHeight))
         let imageSize = rotation.size(width: imageWidth, height: imageHeight)
-        frames.append(RecordedFrame(
+        return RecordedFrame(
             name: name,
             timestamp: snapshot.timestamp,
-            transform: [t.columns.0, t.columns.1, t.columns.2, t.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] },
+            transform: flatten(rotation.transform(snapshot.transform)),
             intrinsics: [k.columns.0, k.columns.1, k.columns.2].flatMap { [$0.x, $0.y, $0.z] },
             exposureDuration: snapshot.exposureDuration,
             estimatedBlur: snapshot.estimatedBlur,
             imageSize: [imageSize.width, imageSize.height],
             depthSize: depthSize
-        ))
-    }
-
-    /// Writes the index of all frames recorded so far.
-    func writeIndex() throws {
-        try JSONEncoder().encode(frames).write(to: folder.appending(path: "frames.json"))
+        )
     }
 
     /// Copies a single-plane pixel buffer, rotated, as tightly packed rows.
@@ -126,4 +132,9 @@ actor FrameRecorder {
         }
         return data
     }
+}
+
+/// A 4x4 matrix as 16 floats, column-major.
+func flatten(_ t: simd_float4x4) -> [Float] {
+    [t.columns.0, t.columns.1, t.columns.2, t.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
 }
