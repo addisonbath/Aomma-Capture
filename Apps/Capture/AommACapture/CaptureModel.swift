@@ -53,6 +53,8 @@ final class CaptureModel: NSObject {
     private(set) var meshView: ARSCNView?
     private let meshRenderer = MeshRenderer()
     private var diagnostics = CaptureDiagnostics()
+    /// Session events not yet written to `diagnostics.json`.
+    private var hasUnwrittenEvents = false
 
     private let startDate = Date.now
     /// Everything from this scan is written here: keyframes and shots during the mesh pass, the rest on export.
@@ -107,6 +109,9 @@ final class CaptureModel: NSObject {
             return
         }
 
+        meshRenderer.onSessionEvent = { [weak self] kind, detail in
+            Task { @MainActor in self?.recordSessionEvent(kind, detail) }
+        }
         let meshView = ARSCNView(frame: .zero)
         meshView.session = arSession
         meshView.delegate = meshRenderer
@@ -146,6 +151,22 @@ final class CaptureModel: NSObject {
                 try? await Task.sleep(for: .milliseconds(33))
                 recordSwitchSample()
             }
+        }
+    }
+
+    /// Adds an event to the diagnostics; they are written within a second
+    /// (by `refreshSessionStatus`) so they survive the app being killed.
+    func recordSessionEvent(_ kind: String, _ detail: String = "") {
+        guard phase == .scanningMesh else { return }
+        diagnostics.sessionEvents.append(.init(
+            time: ProcessInfo.processInfo.systemUptime,
+            kind: kind,
+            detail: detail,
+            meshAnchors: meshAnchorCount
+        ))
+        hasUnwrittenEvents = true
+        if kind == "failed" {
+            errorMessage = "The AR session failed: \(detail). Finish the mesh pass to keep what was captured."
         }
     }
 
@@ -331,10 +352,7 @@ final class CaptureModel: NSObject {
                 urls.append(url)
             }
 
-            diagnostics.rawWalls = rooms.map { $0.walls.map(CaptureDiagnostics.Wall.init) }
-            let diagnosticsURL = folder.appending(path: "diagnostics.json")
-            try JSONEncoder().encode(diagnostics).write(to: diagnosticsURL)
-            urls.append(diagnosticsURL)
+            urls.append(try writeDiagnostics())
 
             let captureURL = folder.appending(path: "capture.json")
             try await captureInfo().write(to: captureURL)
@@ -344,6 +362,15 @@ final class CaptureModel: NSObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    @discardableResult
+    private func writeDiagnostics() throws -> URL {
+        diagnostics.rawWalls = rooms.map { $0.walls.map(CaptureDiagnostics.Wall.init) }
+        let url = scanFolder.appending(path: "diagnostics.json")
+        try JSONEncoder().encode(diagnostics).write(to: url)
+        hasUnwrittenEvents = false
+        return url
     }
 
     /// Contents of `capture.json`: what made the scan and what it holds.
@@ -360,9 +387,6 @@ final class CaptureModel: NSObject {
             var files: [String]
         }
 
-        var machine = utsname()
-        uname(&machine)
-        let device = withUnsafeBytes(of: machine.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         let bundle = Bundle.main.infoDictionary ?? [:]
         // Everything in the scan folder, including keyframes and shots, except this file.
         var files: [String] = []
@@ -379,7 +403,7 @@ final class CaptureModel: NSObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(Info(
             app: App(version: bundle["CFBundleShortVersionString"] as? String ?? "", build: bundle["CFBundleVersion"] as? String ?? ""),
-            device: device,
+            device: deviceModel,
             os: UIDevice.current.systemVersion,
             created: startDate,
             rooms: rooms.count,
@@ -391,7 +415,14 @@ final class CaptureModel: NSObject {
 
     func refreshSessionStatus() {
         guard let frame = arSession.currentFrame else { return }
-        meshAnchorCount = frame.anchors.count { $0 is ARMeshAnchor }
+        let count = frame.anchors.count { $0 is ARMeshAnchor }
+        if count < meshAnchorCount {
+            recordSessionEvent("meshAnchorCountDropped", "\(meshAnchorCount) -> \(count)")
+        }
+        meshAnchorCount = count
+        if hasUnwrittenEvents {
+            _ = try? writeDiagnostics()
+        }
         if case .normal = frame.camera.trackingState {
             isTrackingNormal = true
         } else {

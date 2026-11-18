@@ -23,6 +23,18 @@ struct CaptureDiagnostics: Codable, Sendable {
     /// pass until a few seconds after. With the device held still, any change
     /// in position is a tracking jump.
     var switchSamples: [PoseSample] = []
+    /// Session events during the mesh pass (interruptions, tracking changes,
+    /// mesh anchors removed, failures, memory warnings), to find out why a mesh was lost.
+    var sessionEvents: [SessionEvent] = []
+
+    struct SessionEvent: Codable, Sendable {
+        /// Seconds since boot, the clock of ARFrame timestamps.
+        var time: TimeInterval
+        var kind: String
+        var detail: String
+        /// Mesh anchors in the session when the event was recorded.
+        var meshAnchors: Int
+    }
 }
 
 extension CaptureDiagnostics.Wall {

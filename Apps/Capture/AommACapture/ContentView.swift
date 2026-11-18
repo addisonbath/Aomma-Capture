@@ -19,6 +19,13 @@ struct ContentView: View {
                 .ignoresSafeArea()
                 controls
             }
+            // Auto-lock interrupts the session, which can lose tracking and the mesh.
+            .onChange(of: model.phase, initial: true) { _, phase in
+                UIApplication.shared.isIdleTimerDisabled = phase != .idle && phase != .review
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                model.recordSessionEvent("memoryWarning")
+            }
             .task {
                 while !Task.isCancelled {
                     model.refreshSessionStatus()
@@ -84,6 +91,11 @@ struct ContentView: View {
                 } else {
                     Text("Relocalizing: point at an area you already scanned")
                         .font(.footnote)
+                    // Lets the user keep what was captured if tracking does not come back.
+                    Button("Finish mesh") {
+                        Task { await model.finishMeshPass() }
+                    }
+                    .disabled(model.isTakingShot)
                 }
             case .processing:
                 ProgressView()

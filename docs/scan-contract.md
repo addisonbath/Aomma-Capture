@@ -41,19 +41,28 @@ Scan-<timestamp>/
   diagnostics.json     alignment diagnostics (raw RoomPlan walls, pose samples)
   frames/
     frames.json        index of keyframes
-    <nnnnnn>.jpg       colour image, sRGB, upright
+    <nnnnnn>.jpg       colour image, sRGB, upright, quality 0.95, with EXIF
     <nnnnnn>.depth     raw little-endian Float32 metres, row-major, no header
     <nnnnnn>.conf      raw UInt8 ARConfidenceLevel (0 low, 1 medium, 2 high), row-major
   shots/
     shots.json         index of test shots
-    <nnn>.jpg          full-resolution still, sRGB, upright, quality 0.95
+    <nnn>.jpg          full-resolution still, sRGB, upright, quality 0.95, with EXIF
     <nnn>.depth        as for keyframes
     <nnn>.conf         as for keyframes
 ```
 
 `<nnnnnn>` is a six-digit zero-padded index, shared by a frame's three files;
 shots use a three-digit index the same way. `.depth` and `.conf` are absent if
-the device produced no scene depth. `frames/` and `shots/` are written during
+the device produced no scene depth.
+
+Each JPEG carries ARKit's EXIF for its frame (`ARFrame.exifData`: exposure,
+ISO, focal length, lens and so on) and TIFF make "Apple", model (the device
+identifier, as in `capture.json`) and software "AommACapture <version>".
+Because the pixels are stored upright, the orientation tag is always 1 and
+`PixelXDimension`/`PixelYDimension` give the stored size. EXIF focal length
+is the lens's nominal value; use `intrinsics` for geometry.
+
+`frames/` and `shots/` are written during
 the mesh pass; the files at the top level are written on export, which the
 app does automatically after each room and after the mesh pass, overwriting
 the previous export.
@@ -151,8 +160,13 @@ frames come from the same camera, so `intrinsics` scaled by
 
 Debug data for checking alignment (`CaptureDiagnostics`): `rawWalls` (per room,
 each wall's `transform` and `dimensions` as RoomPlan returned them) and
-`switchSamples` (camera poses across the pass change). Consumers should not
-depend on it.
+`switchSamples` (camera poses across the pass change), and `sessionEvents`
+(mesh-pass session events: `time` in seconds since boot, `kind`, `detail`,
+`meshAnchors`; kinds include `interrupted`, `interruptionEnded`,
+`trackingState`, `meshAnchorRemoved`, `meshAnchorCountDropped`, `failed` and
+`memoryWarning`). During the mesh pass it is rewritten within a second of a
+new event, so it survives the app being killed. Consumers should not depend
+on it.
 
 ### USD files
 

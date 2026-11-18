@@ -1,5 +1,7 @@
 import ARKit
 import CoreImage
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Metadata for one recorded keyframe. Its files share `name` as their base
 /// name: `<name>.jpg`, `<name>.depth` and `<name>.conf`.
@@ -33,6 +35,8 @@ struct FrameSnapshot: @unchecked Sendable {
     var exposureDuration: TimeInterval
     var estimatedBlur: Float
     var rotation: ImageRotation
+    /// EXIF metadata of the colour image, as ARKit reports it.
+    var exif: [String: Any]
 
     /// Depth and confidence come from `depthFrame`, by default `frame` itself.
     init(_ frame: ARFrame, depthFrame: ARFrame? = nil, estimatedBlur: Float, rotation: ImageRotation) {
@@ -46,6 +50,7 @@ struct FrameSnapshot: @unchecked Sendable {
         exposureDuration = frame.camera.exposureDuration
         self.estimatedBlur = estimatedBlur
         self.rotation = rotation
+        exif = frame.exifData
     }
 }
 
@@ -80,11 +85,13 @@ actor FrameRecorder {
         let rotation = snapshot.rotation
         let imageWidth = CVPixelBufferGetWidth(snapshot.image)
         let imageHeight = CVPixelBufferGetHeight(snapshot.image)
-        try context.writeJPEGRepresentation(
-            of: CIImage(cvPixelBuffer: snapshot.image).oriented(rotation.imageOrientation),
+        let imageSize = rotation.size(width: imageWidth, height: imageHeight)
+        try writeJPEG(
+            CIImage(cvPixelBuffer: snapshot.image).oriented(rotation.imageOrientation),
+            exif: snapshot.exif,
+            size: imageSize,
             to: folder.appending(path: "\(name).jpg"),
-            colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95]
+            context: context
         )
 
         var depthSize: [Int] = []
@@ -98,7 +105,6 @@ actor FrameRecorder {
         }
 
         let k = rotation.intrinsics(snapshot.intrinsics, width: Float(imageWidth), height: Float(imageHeight))
-        let imageSize = rotation.size(width: imageWidth, height: imageHeight)
         return RecordedFrame(
             name: name,
             timestamp: snapshot.timestamp,
@@ -109,6 +115,32 @@ actor FrameRecorder {
             imageSize: [imageSize.width, imageSize.height],
             depthSize: depthSize
         )
+    }
+
+    /// Writes an sRGB JPEG at quality 0.95 with ARKit's EXIF, plus TIFF make,
+    /// model and software. The pixels are already upright, so the orientation
+    /// tag is 1 and the EXIF pixel dimensions are those of the stored image.
+    private static func writeJPEG(_ image: CIImage, exif: [String: Any], size: (width: Int, height: Int), to url: URL, context: CIContext) throws {
+        guard let cgImage = context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!),
+              let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url]) }
+        var exif = exif
+        exif[kCGImagePropertyExifPixelXDimension as String] = size.width
+        exif[kCGImagePropertyExifPixelYDimension as String] = size.height
+        let bundle = Bundle.main.infoDictionary ?? [:]
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 0.95,
+            kCGImagePropertyOrientation: CGImagePropertyOrientation.up.rawValue,
+            kCGImagePropertyExifDictionary: exif,
+            kCGImagePropertyTIFFDictionary: [
+                kCGImagePropertyTIFFMake: "Apple",
+                kCGImagePropertyTIFFModel: deviceModel,
+                kCGImagePropertyTIFFSoftware: "AommACapture \(bundle["CFBundleShortVersionString"] as? String ?? "")",
+                kCGImagePropertyTIFFOrientation: CGImagePropertyOrientation.up.rawValue,
+            ],
+        ]
+        CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url]) }
     }
 
     /// Copies a single-plane pixel buffer, rotated, as tightly packed rows.
@@ -138,3 +170,10 @@ actor FrameRecorder {
 func flatten(_ t: simd_float4x4) -> [Float] {
     [t.columns.0, t.columns.1, t.columns.2, t.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
 }
+
+/// The device's model identifier, such as "iPad8,9".
+let deviceModel: String = {
+    var machine = utsname()
+    uname(&machine)
+    return withUnsafeBytes(of: machine.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+}()
