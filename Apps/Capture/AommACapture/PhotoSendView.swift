@@ -4,7 +4,7 @@ import SwiftUI
 struct PhotoSendView: View {
     let photo: UIImage
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("aommaAddress") private var address = "http://addisons-macbook-pro.tail02f787.ts.net:8765"
+    @AppStorage(AommAClient.addressKey) private var address = AommAClient.defaultAddress
     @State private var name = ""
     @State private var state = SendState.ready
 

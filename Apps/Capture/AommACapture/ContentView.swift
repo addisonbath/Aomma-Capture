@@ -5,6 +5,7 @@ struct ContentView: View {
     @State private var model = CaptureModel()
     @State private var isTakingPhoto = false
     @State private var photo: UIImage?
+    @State private var isSendingScan = false
 
     var body: some View {
         if RoomCaptureSession.isSupported {
@@ -37,6 +38,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
             }
             .sheet(item: $photo) { PhotoSendView(photo: $0) }
+            .sheet(isPresented: $isSendingScan) { ScanSendView(folder: model.scanFolder) }
 
             .alert("Capture failed", isPresented: errorIsPresented) {
                 Button("OK") { model.errorMessage = nil }
@@ -75,9 +77,24 @@ struct ContentView: View {
                         Text(message)
                             .font(.footnote)
                     }
-                    TextField("Shot label (optional)", text: $model.shotLabel)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 260)
+                    Text(model.shotGuidance)
+                        .font(.footnote)
+                    HStack {
+                        Picker("Shot role", selection: $model.shotRole) {
+                            Text("Reference").tag(ShotRole.reference)
+                            Text("Input").tag(ShotRole.input)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 200)
+                        Toggle("Marker up", isOn: $model.isMarkerUp)
+                            .fixedSize()
+                    }
+                    HStack {
+                        TextField("Shot label (optional)", text: $model.shotLabel)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                        measuredSquareField
+                    }
                     HStack {
                         Button("Test shot") {
                             Task { await model.takeTestShot() }
@@ -106,8 +123,15 @@ struct ContentView: View {
                         Task { await model.startMeshPass() }
                     }
                 }
+                if model.referenceShotCount > 0 {
+                    measuredSquareField
+                        .onChange(of: model.measuredSquareText) {
+                            Task { await model.updateMarkerMeasurement() }
+                        }
+                }
                 if !model.exportURLs.isEmpty {
                     ShareLink("Share USD", items: model.exportURLs)
+                    Button("Send scan to AommA") { isSendingScan = true }
                 }
                 // Once the mesh pass has taken over the session this scan cannot grow, so offer a fresh one.
                 if model.meshView != nil {
@@ -119,6 +143,18 @@ struct ContentView: View {
         .padding()
         .background(.regularMaterial, in: .rect(cornerRadius: 16))
         .padding()
+    }
+
+    /// One printed square of the marker, measured with a ruler.
+    private var measuredSquareField: some View {
+        HStack(spacing: 4) {
+            Text("Square")
+                .font(.footnote)
+            TextField("mm", text: $model.measuredSquareText)
+                .keyboardType(.decimalPad)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 70)
+        }
     }
 
     /// Replaces the model, which gives a new session, scan folder and room view.

@@ -40,6 +40,20 @@ final class CaptureModel: NSObject {
     private(set) var shotMessage: String?
     /// Label stored with the next test shot, kept between shots.
     var shotLabel = ""
+    /// Role of the next test shot. Reference shots come first, with the marker up.
+    var shotRole = ShotRole.reference
+    /// Whether the printed marker is up in the room, stored with each shot.
+    var isMarkerUp = true
+    /// Test shots taken so far, by role.
+    private(set) var referenceShotCount = 0
+    private(set) var inputShotCount = 0
+    /// One printed square of the marker as measured with a ruler, in millimetres,
+    /// as typed. Kept as the next scan's default, since the same print is usually reused,
+    /// and starts at the designed size until something else is typed.
+    var measuredSquareText = UserDefaults.standard.string(forKey: MarkerBoard.measuredSquareKey)
+        .flatMap { $0.isEmpty ? nil : $0 } ?? String(format: "%g", MarkerBoard().squareMillimetres) {
+        didSet { UserDefaults.standard.set(measuredSquareText, forKey: MarkerBoard.measuredSquareKey) }
+    }
     /// True while the camera is moving fast enough to blur keyframes, which pauses recording.
     private(set) var isMovingTooFast = false
     /// False while ARKit is still relocalizing into the room pass's coordinate frame.
@@ -58,7 +72,7 @@ final class CaptureModel: NSObject {
 
     private let startDate = Date.now
     /// Everything from this scan is written here: keyframes and shots during the mesh pass, the rest on export.
-    private let scanFolder: URL
+    let scanFolder: URL
     private var frameRecorder: FrameRecorder?
     private var shotRecorder: ShotRecorder?
     private var keyframeTask: Task<Void, Never>?
@@ -260,6 +274,8 @@ final class CaptureModel: NSObject {
             try await shotRecorder.write(
                 snapshot,
                 label: shotLabel,
+                role: shotRole,
+                markerUp: isMarkerUp,
                 highResolution: highResolution,
                 depthTimestamp: depthFrame.timestamp,
                 depthTransform: depthFrame.camera.transform,
@@ -267,14 +283,47 @@ final class CaptureModel: NSObject {
                 worldMappingStatus: worldMappingStatus
             )
             shotCount = await shotRecorder.count
-            let message = "Saved shot \(shotCount)" + (highResolution ? "" : " (video resolution)")
+            switch shotRole {
+            case .input: inputShotCount += 1
+            case .reference: referenceShotCount += 1
+            }
+            var message = "Saved \(shotRole.rawValue) shot \(shotCount)" + (highResolution ? "" : " (video resolution)")
+            // Warned, not blocked: the user may know the marker is out of view.
+            let markerInInput = shotRole == .input && isMarkerUp
+            if markerInInput {
+                message += ". Marker up is on: a run must not see the marker"
+            }
             shotMessage = message
             Task {
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: .seconds(markerInInput ? 6 : 3))
                 if shotMessage == message { shotMessage = nil }
             }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// The typed square size, if it reads as a positive number (a comma is taken as a decimal point).
+    var measuredSquareMillimetres: Double? {
+        let text = measuredSquareText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(text), value > 0 else { return nil }
+        return value
+    }
+
+    /// What to do next with the marker and shot role, following the protocol:
+    /// reference shots with the marker up first, then input shots with it down.
+    var shotGuidance: String {
+        switch (shotRole, isMarkerUp) {
+        case (.reference, false):
+            "Reference shots need the marker up"
+        case (.reference, true) where referenceShotCount >= 4:
+            "\(referenceShotCount) reference shots. When done, take the marker down and switch to Input"
+        case (.reference, true):
+            "Reference shot \(referenceShotCount + 1) of 4–6, marker in view, unlike the input positions"
+        case (.input, true):
+            "Take the marker down, then turn off Marker up"
+        case (.input, false):
+            "Input shots: where a person would take a photo"
         }
     }
 
@@ -384,6 +433,7 @@ final class CaptureModel: NSObject {
             var rooms: Int
             var shots: Int
             var keyframes: Int
+            var marker: MarkerBoard
             var files: [String]
         }
 
@@ -409,8 +459,20 @@ final class CaptureModel: NSObject {
             rooms: rooms.count,
             shots: await shotRecorder?.count ?? 0,
             keyframes: recordedFrameCount,
+            marker: MarkerBoard(measuredSquareMillimetres: measuredSquareMillimetres),
             files: files
         ))
+    }
+
+    /// Rewrites `capture.json` after the marker's square is measured in review,
+    /// so the measurement need not wait for another export.
+    func updateMarkerMeasurement() async {
+        guard phase == .review, FileManager.default.fileExists(atPath: scanFolder.appending(path: "capture.json").path(percentEncoded: false)) else { return }
+        do {
+            try await captureInfo().write(to: scanFolder.appending(path: "capture.json"))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func refreshSessionStatus() {

@@ -1,6 +1,6 @@
 # Scan and layer contract
 
-Version: 0.2 (draft)
+Version: 0.3 (draft)
 
 This is the interface between AommACapture (producer of scans) and AommA
 (consumer of scans, producer of generated-object layers). The two projects live
@@ -30,6 +30,10 @@ relying on a planned item.
 ## Scan folder
 
 Written under the app's Documents directory as `Scan-<unix timestamp>/`.
+"Send scan to AommA" zips the folder (holding the folder itself) and posts it to
+AommA's `POST /scans`, which unpacks it into AommA's `scans/`. If a room name is
+typed, the folder is named `Scan-<room>-<unix timestamp>` there, the form
+`aomma import-capture` reads the room name from.
 
 ```
 Scan-<timestamp>/
@@ -98,7 +102,26 @@ Written on every export (`captureInfo()` in `CaptureModel.swift`):
 | `rooms` | number | rooms in `rooms.json` |
 | `shots` | number | entries in `shots/shots.json` |
 | `keyframes` | number | entries in `frames/frames.json` |
+| `marker` | object | the printed marker board for reference shots (below) |
 | `files` | [string] | every file in the scan folder at export, relative to it, except `capture.json` |
+
+`marker` describes the ChArUco board printed by `Tools/make_marker_board.py`
+(`MarkerBoard.swift`). It is written for every scan. Older scans have no `marker`.
+Whether the board is in a shot is found by detecting it in the image, not from
+`markerUp`.
+
+```json
+"marker": {"type": "charuco", "dictionary": "DICT_5X5_100", "squaresX": 5, "squaresY": 7,
+           "squareMillimetres": 35.0, "markerMillimetres": 26.0, "measuredSquareMillimetres": 34.8}
+```
+
+`dictionary` is an OpenCV `cv2.aruco` dictionary name. `squaresX` counts squares
+across the board's short side, as passed to `cv2.aruco.CharucoBoard((squaresX, squaresY), ...)`.
+`squareMillimetres` and `markerMillimetres` are the board as designed (175 x 245 mm);
+`measuredSquareMillimetres` is one printed square measured with a ruler, or `null`.
+Use the measured value for scale when present. The app keeps the last value typed
+as the default for the next scan, and starts from the designed size, so a value equal
+to `squareMillimetres` may not have been measured.
 
 ### `rooms.json`
 
@@ -143,12 +166,23 @@ every field of `frames.json`, with the same conventions, plus:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `label` | string | short description typed in the app, or "" |
+| `role` | string | "input" (where a person would take a photo; given to a run) or "reference" (other positions; only for judging) |
+| `markerUp` | bool | whether the user marked the printed marker as up in the room. Planned: removed; AommA does not read it |
 | `highResolution` | bool | whether `captureHighResolutionFrame` gave the image; if false it is the video frame |
 | `depthTimestamp` | number | timestamp of the frame the depth and confidence came from |
 | `depthTransform` | 16 floats | that frame's camera-to-world transform, turned like the image |
 | `rotation` | string | rotation applied: "none", "clockwise", "half", "counterclockwise" |
 | `trackingState` | string | ARKit tracking state when taken |
 | `worldMappingStatus` | string | "notAvailable", "limited", "extending" or "mapped" |
+
+`role` and `markerUp` are absent from scans made before version 0.3; read
+such shots as `"input"`. The app guides reference shots with the marker up first,
+then input shots with it down, and warns but does not block an input shot taken with
+`markerUp` true. `markerUp` is what the user said, not a detection, and adds nothing
+the role does not: a consumer that needs to know whether the board is in a shot
+detects it (OpenCV `CharucoDetector` with the `marker` definition). Planned: the
+app drops the toggle and the field, keeping the prompt to take the board down
+before input shots.
 
 A high-resolution frame often has no depth of its own, so the depth may come
 from the latest video frame: `timestamp` and `depthTimestamp` then differ, and
