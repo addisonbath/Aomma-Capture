@@ -1,7 +1,8 @@
+import CaptureKit
 import SwiftUI
 
 /// Sends the whole scan folder to AommA, which keeps it under `scans/` for `aomma import-capture`.
-struct ScanSendView: View {
+public struct ScanSendView: View {
     let folder: URL
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AommAClient.addressKey) private var address = AommAClient.defaultAddress
@@ -15,7 +16,11 @@ struct ScanSendView: View {
         case failed(String)
     }
 
-    var body: some View {
+    public init(folder: URL) {
+        self.folder = folder
+    }
+
+    public var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
                 Text(folder.lastPathComponent)
@@ -25,11 +30,7 @@ struct ScanSendView: View {
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
 
-                TextField("AommA address, e.g. http://192.168.1.20:8765", text: $address)
-                    .textFieldStyle(.roundedBorder)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                AddressField(address: $address)
 
                 switch state {
                 case .ready:
@@ -50,7 +51,6 @@ struct ScanSendView: View {
             }
             .padding()
             .navigationTitle("Scan")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -76,5 +76,24 @@ struct ScanSendView: View {
         } catch {
             state = .failed(error.localizedDescription)
         }
+    }
+}
+
+/// The AommA server address, shared by the send and review views.
+public struct AddressField: View {
+    @Binding var address: String
+
+    public init(address: Binding<String>) {
+        _address = address
+    }
+
+    public var body: some View {
+        TextField("AommA address, e.g. http://192.168.1.20:8765", text: $address)
+            .textFieldStyle(.roundedBorder)
+            #if !os(macOS)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            #endif
+            .autocorrectionDisabled()
     }
 }

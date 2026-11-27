@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-The repository is at an early stage: only the iOS capture app exists. Most of what follows describes intent, not existing implementation. Do not assume a component or command exists until it is in the repo, and update this file as decisions are made.
+The repository is at an early stage: it holds the iOS capture app (`Apps/Capture`) and the Swift package of its platform-independent code (`Packages/CaptureKit`). Most of what follows describes intent, not existing implementation. Do not assume a component or command exists until it is in the repo, and update this file as decisions are made.
 
 ## What AommACapture is
 
@@ -32,7 +32,7 @@ During the mesh pass `FrameRecorder` also writes keyframes (JPEG, LiDAR depth, c
 
 The "Test shot" button in the mesh pass has `ShotRecorder` write a still to `shots/`, with the same files and conventions as keyframes plus label, depth source and tracking fields, as ground truth for scoring AommA. It uses `ARSession.captureHighResolutionFrame`, for which the mesh pass sets the video format to `recommendedVideoFormatForHighResolutionFrameCapturing`; this is not yet checked on device for effects on meshing, relocalization or keyframes. A high-resolution frame may have no depth, so depth then comes from the latest video frame and both timestamps and poses are recorded. Each shot has a role, "reference" (positions AommA judges runs at and never gives them) or "input" (where a person would take a photo), and a "Marker up" flag for the printed ChArUco board (`MarkerBoard`, printed by `Tools/make_marker_board.py`) that lets AommA check LiDAR scale from reference photos. The app guides reference shots with the marker up first, then input shots with it down, and warns on an input shot with the marker up. One printed square, measured with a ruler, is typed in the app and written to `capture.json`. `Tools/check_shot_alignment.py` projects a shot's depth onto the walls in `rooms.json` to measure room-to-mesh-pass alignment. `Tools/check_marker_scale.py` detects the board in shots and compares LiDAR depth with the board pose at its corners, to check LiDAR scale.
 
-Export runs automatically after each room and after the mesh pass (there is no export button; "Share USD" only sends copies, and "New scan", in review after the room pass or the mesh pass, starts a fresh folder, to redo a bad room pass or once the mesh pass has ended the current scan; the old folder stays in Documents). It writes one file per level into the scan folder under Documents (`Scan-<timestamp>`): `parametric.usdz` from RoomPlan's built-in export and `mesh.usda` from a hand-written text USD writer (`MeshUSDWriter`). Both are stopgaps: the OpenUSD core is not integrated yet. It also writes `rooms.json`, RoomPlan's raw `CapturedRoom` array in ARKit world space (the space of keyframe and shot poses), and `capture.json`, describing the app, device, counts and files.
+Export runs automatically after each room and after the mesh pass (there is no export button; "Share USD" only sends copies, and "New scan", in review after the room pass or the mesh pass, starts a fresh folder, to redo a bad room pass or once the mesh pass has ended the current scan; the old folder stays in Documents). It writes one file per level into the scan folder under Documents (`Scan-<timestamp>`): `parametric.usdz` from RoomPlan's built-in export and `mesh.usda` from a hand-written text USD writer (`MeshUSDWriter`), with each face's class when the device supports `.meshWithClassification`. Both are stopgaps: the OpenUSD core is not integrated yet. It also writes `rooms.json`, RoomPlan's raw `CapturedRoom` array in ARKit world space (the space of keyframe and shot poses), `manifest.json` (contract version, producer, files by role), and `capture.json`, describing the app, device, platform, counts and files.
 
 Reconfiguring the session for the mesh pass restarts ARKit tracking with a new world origin at the device's current pose (measured on device: tracking state went to `initializing` and the camera position snapped to zero). RoomPlan's export does not move walls. The mesh pass is therefore seeded with the room pass's `ARWorldMap` so ARKit relocalizes into the original frame. Export also writes `diagnostics.json` (`CaptureDiagnostics`) with RoomPlan's raw wall transforms and camera poses sampled across the reconfiguration, to check this.
 
@@ -46,6 +46,10 @@ The idle screen also has "Photo for AommA": it takes a plain photo with the syst
 
 In review, "Send scan to AommA" (`ScanSendView`) zips the current scan folder with `NSFileCoordinator`'s `.forUploading` option and posts it as `application/zip` to `POST /scans`, which unpacks it into AommA's `scans/` (skipping Apple's `._*` metadata entries) and answers the folder name. An optional room name makes that `Scan-<room>-<timestamp>`. It sends only the scan open in the app, not earlier ones, and does not run `aomma import-capture`.
 
+## Shared code: `Packages/CaptureKit`
+
+Code that depends on no capture API: the scan folder format (`ScanFolder`, `CaptureInfo`, `Manifest`), `MeshChunk` with `MeshUSDWriter` and `MeshUSDReader`, `ImageRotation`'s maths, `MarkerBoard`, `SurfaceClass`, `AommAClient`, the review types and `EditsUSDWriter`, and the alignment maths (`YawTransform`, `VoxelGrid`, `SurfaceSamples`, `FloorEstimate`, `CoarseAligner`, `YawICP`). The `CaptureKit` target must not import ARKit, RealityKit or UIKit, so it builds and tests on the Mac; each app adapts its own capture types into it (for example `MeshChunk.init(_: ARMeshAnchor)` lives in the iOS app). `CaptureKitUI` holds SwiftUI views both apps use (`ScanSendView`, `AddressField`). This is the seam the C++ core will later sit behind.
+
 ## Commands
 
 Build the capture app without signing (RoomPlan needs a LiDAR device, so it cannot run in the simulator):
@@ -55,7 +59,13 @@ xcodebuild -project Apps/Capture/AommACapture.xcodeproj -scheme AommACapture \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The Xcode project uses file-system-synchronized groups: files added under `Apps/Capture/AommACapture/` are picked up without editing `project.pbxproj`. There is no test target or lint setup yet. Debug builds run `ImageRotation.selfCheck()` at launch (asserts on hand-made poses); it can also be run on the Mac by compiling `ImageRotation.swift` with a one-line `main.swift` for `arm64-apple-ios18.0-macabi` with `-DDEBUG`.
+Test the shared package on the Mac (image rotation, USD write and read, edits, manifest, and alignment against synthetic rooms; add `-c release` for realistic alignment timings):
+
+```sh
+cd Packages/CaptureKit && swift test
+```
+
+The Xcode project uses file-system-synchronized groups: files added under `Apps/Capture/AommACapture/` are picked up without editing `project.pbxproj`. It references `Packages/CaptureKit` as a local package. The app has no test target and there is no lint setup; tests live in the package.
 
 ## Decisions made
 

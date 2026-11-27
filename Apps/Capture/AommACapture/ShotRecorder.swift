@@ -1,4 +1,5 @@
 import ARKit
+import CaptureKit
 import CoreImage
 
 /// What a test shot is for. AommA gives input shots to a run and judges the

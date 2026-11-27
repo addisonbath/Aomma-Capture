@@ -4,3 +4,5 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 marker_board.pdf
+.build/
+.swiftpm/

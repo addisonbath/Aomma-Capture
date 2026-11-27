@@ -1,9 +1,9 @@
 # Scan and layer contract
 
-Version: 0.3 (draft)
+Version: 0.4 (draft)
 
-This is the interface between AommACapture (producer of scans) and AommA
-(consumer of scans, producer of generated-object layers). The two projects live
+This is the interface between AommACapture (producer of scans and reviews) and AommA
+(consumer of scans and reviews, producer of generated-object layers). The two projects live
 in separate repositories and share nothing but this contract. Each side writes
 only the files it owns and treats the other's as read-only.
 
@@ -16,9 +16,12 @@ relying on a planned item.
 - **Units**: metres.
 - **Up axis**: +Y (matches RoomPlan and `MeshUSDWriter`: `metersPerUnit = 1`, `upAxis = "Y"`).
 - **Handedness**: right-handed, as in ARKit.
-- **World frame**: every file in a scan is expressed in one ARKit world frame,
-  the one the mesh pass relocalizes into. Layers written by other tools must
-  be in this same frame.
+- **World frame**: every file in a scan is expressed in one ARKit world frame:
+  on iOS the one the mesh pass relocalizes into, on visionOS the session's
+  world frame while recording (its origin is near where the app opened).
+  Layers written by other tools must be in this same frame. Both platforms'
+  frames are gravity-aligned (+Y up), so two scans of one room differ by a turn
+  about +Y and a translation only.
 - **Matrices**: flat arrays of 16 floats, column-major, as in `frames.json`,
   `shots.json` and `diagnostics.json`. `rooms.json` is RoomPlan's own encoding
   of `CapturedRoom`; read its matrices as column-major, flat or as four columns.
@@ -29,7 +32,9 @@ relying on a planned item.
 
 ## Scan folder
 
-Written under the app's Documents directory as `Scan-<unix timestamp>/`.
+Written under the app's Documents directory as `Scan-<unix timestamp>/`, by the
+iOS app or the visionOS app. `manifest.json` says which (`producer.platform`);
+the files each writes differ, as marked below.
 "Send scan to AommA" zips the folder (holding the folder itself) and posts it to
 AommA's `POST /scans`, which unpacks it into AommA's `scans/`. If a room name is
 typed, the folder is named `Scan-<room>-<unix timestamp>` there, the form
@@ -37,13 +42,16 @@ typed, the folder is named `Scan-<room>-<unix timestamp>` there, the form
 
 ```
 Scan-<timestamp>/
-  manifest.json        planned
-  capture.json         what made the scan and what it holds
-  parametric.usdz      level 1: RoomPlan parametric geometry
-  rooms.json           RoomPlan's CapturedRoom array, raw, in ARKit world space
-  mesh.usda            level 2: LiDAR mesh, one Mesh prim per ARKit chunk
-  diagnostics.json     alignment diagnostics (raw RoomPlan walls, pose samples)
-  frames/
+  manifest.json        both: contract version, producer, files by role
+  capture.json         both: what made the scan and what it holds
+  parametric.usdz      iOS: level 1, RoomPlan parametric geometry
+  rooms.json           iOS: RoomPlan's CapturedRoom array, raw, in ARKit world space
+  mesh.usda            both: level 2 mesh, one Mesh prim per ARKit chunk, faces classified
+  diagnostics.json     iOS: alignment diagnostics (raw RoomPlan walls, pose samples)
+  planes.json          visionOS: plane anchors
+  roomsVision.json     visionOS: room anchors
+  poses.json           visionOS: head-pose trajectory
+  frames/              iOS only, as is shots/
     frames.json        index of keyframes
     <nnnnnn>.jpg       colour image, sRGB, upright, quality 0.95, with EXIF
     <nnnnnn>.depth     raw little-endian Float32 metres, row-major, no header
@@ -68,45 +76,51 @@ is the lens's nominal value; use `intrinsics` for geometry.
 
 `frames/` and `shots/` are written during
 the mesh pass; the files at the top level are written on export, which the
-app does automatically after each room and after the mesh pass, overwriting
-the previous export.
+iOS app does automatically after each room and after the mesh pass, overwriting
+the previous export. The visionOS app writes everything once, when recording ends.
 
-### `manifest.json` (planned)
+### `manifest.json`
 
-Not written yet. It should be added before AommA depends on a scan:
+Written on every export, before `capture.json` (`ScanFolder.writeManifest` in `CaptureKit`):
 
 ```json
 {
-  "contractVersion": "0.1",
+  "contractVersion": "0.4",
   "scanId": "Scan-1760000000",
   "createdAt": "2026-11-16T12:00:00Z",
-  "producer": { "app": "AommACapture", "version": "0.1.0", "device": "iPad8,xx" },
-  "files": { "parametric": "parametric.usdz", "mesh": "mesh.usda", "frames": "frames/frames.json" }
+  "producer": { "app": "AommACapture", "version": "0.1", "build": "1", "device": "iPad8,9", "platform": "iOS" },
+  "files": { "parametric": "parametric.usdz", "rooms": "rooms.json", "mesh": "mesh.usda", "frames": "frames/frames.json" }
 }
 ```
 
-A consumer must reject a manifest whose major `contractVersion` it does not
-know, and ignore unknown fields. Until the manifest exists, treat a scan with
-no `manifest.json` as version 0.1.
+`platform` is "iOS" or "visionOS". `files` maps each role the scan holds to its
+path; the roles are `parametric`, `rooms`, `mesh`, `frames`, `shots`,
+`diagnostics`, `planes`, `roomsVision` and `poses`. A consumer must reject a
+manifest whose major `contractVersion` it does not know, and ignore unknown
+fields. Treat a scan with no `manifest.json` (made before 0.4) as version 0.3
+from iOS.
 
 ### `capture.json`
 
-Written on every export (`captureInfo()` in `CaptureModel.swift`):
+Written on every export (`CaptureInfo` in `CaptureKit`). Counts a platform does not produce are left out:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `app` | object | `version` (`CFBundleShortVersionString`) and `build` (`CFBundleVersion`) |
 | `device` | string | model identifier, e.g. "iPhone16,1" |
-| `os` | string | iOS version |
+| `os` | string | OS version |
+| `platform` | string | "iOS" or "visionOS" (from 0.4) |
 | `created` | string | the scan's start time, ISO 8601 |
-| `rooms` | number | rooms in `rooms.json` |
-| `shots` | number | entries in `shots/shots.json` |
-| `keyframes` | number | entries in `frames/frames.json` |
-| `marker` | object | the printed marker board for reference shots (below) |
+| `rooms` | number | iOS: rooms in `rooms.json`; visionOS: rooms in `roomsVision.json` |
+| `shots` | number | iOS: entries in `shots/shots.json` |
+| `keyframes` | number | iOS: entries in `frames/frames.json` |
+| `planes` | number | visionOS: entries in `planes.json` |
+| `poses` | number | visionOS: entries in `poses.json` |
+| `marker` | object | iOS: the printed marker board for reference shots (below) |
 | `files` | [string] | every file in the scan folder at export, relative to it, except `capture.json` |
 
 `marker` describes the ChArUco board printed by `Tools/make_marker_board.py`
-(`MarkerBoard.swift`). It is written for every scan. Older scans have no `marker`.
+(`MarkerBoard.swift`). It is written for every iOS scan. Older scans have no `marker`.
 Whether the board is in a shot is found by detecting it in the image, not from
 `markerUp`.
 
@@ -202,12 +216,50 @@ each wall's `transform` and `dimensions` as RoomPlan returned them) and
 new event, so it survives the app being killed. Consumers should not depend
 on it.
 
+### `planes.json` (visionOS)
+
+A JSON array, one object per plane anchor seen while recording:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | anchor UUID |
+| `transform` | 16 floats | plane-to-world; the plane lies in its x-z plane, normal +Y |
+| `alignment` | string | "horizontal", "vertical" or "slanted" |
+| `classification` | string | surface class name, such as "wall" |
+| `extent` | object | `width`, `height` (metres) and `transform` (extent-to-plane, 16 floats) |
+| `vertices` | [[x, y, z]] | the plane's outline mesh, world space |
+| `faces` | [int] | triangle indices into `vertices`, three per face |
+| `room` | string or absent | the room anchor listing this plane |
+
+### `roomsVision.json` (visionOS)
+
+A JSON array, one object per room anchor (`RoomTrackingProvider`): `id`,
+`transform` (16 floats), `isCurrentRoom`, `planeAnchorIDs`, `meshAnchorIDs`, and
+the room's boundary mesh as `vertices` (world space) and `faces`. These are
+the system's room outlines, not parametric walls: there are no doors, windows
+or objects as in `rooms.json`.
+
+### `poses.json` (visionOS)
+
+A JSON array of head poses sampled at 10 Hz while recording: `timestamp`
+(seconds since boot) and `transform` (device-to-world, 16 floats; x right,
+y up, looking down -z). They show where a person stood and looked.
+
 ### USD files
 
 - `parametric.usdz`: RoomPlan's built-in export. Its prim structure is
   RoomPlan's, not ours; do not rely on prim names yet.
 - `mesh.usda`: `/Mesh` Xform containing `Mesh` prims `Chunk_<index>`, with
-  points already in world space. Y up, metres.
+  points already in world space. Y up, metres. From 0.4, each prim whose mesh
+  was classified also has `int[] primvars:aomma:classification` with
+  `interpolation = "uniform"`: one value per face, numbered as below. iOS scans
+  get it when the device supports classified meshing; visionOS scans always.
+  `MeshUSDReader` in `CaptureKit` reads this file back.
+
+Surface classes (`SurfaceClass` in `CaptureKit`; each app maps its platform's
+enum by case, not raw value): 0 none, 1 wall, 2 floor, 3 ceiling, 4 table,
+5 seat, 6 window, 7 door, 8 stairs, 9 bed, 10 cabinet, 11 homeAppliance, 12 tv,
+13 plant. Values 8 and up only come from visionOS.
 
 Both are stopgaps until the OpenUSD core replaces them; the file names and the
 conventions above are what to rely on.
@@ -220,14 +272,14 @@ has one writer.
 | Layer | Writer | Reader | Status |
 | --- | --- | --- | --- |
 | `parametric.usdz`, `mesh.usda` | AommACapture | AommA | current |
-| `aomma.usda` | AommA | AommACapture | planned |
-| `edits.usda` | AommACapture | AommA | planned |
+| `aomma.usda` | AommA | AommACapture | current (AommA side); read through `scene.usdz` and `result.json` |
+| `edits.usda` | AommACapture (visionOS review) | AommA | current (AommACapture side) |
 
 Composition order, strongest first: `edits.usda`, `aomma.usda`, scan layers.
 A user edit therefore always wins over generated content, and a re-run of
 AommA never overwrites `edits.usda`.
 
-### `aomma.usda` (planned)
+### `aomma.usda`
 
 Generated objects, laid out in the scan's world frame (same units, up axis and
 origin). Each generated prim, and the layer's root, carries provenance as USD
@@ -237,18 +289,105 @@ origin). Each generated prim, and the layer's root, carries provenance as USD
 customData = {
     string aomma:runId = "<run folder name>"
     string aomma:source = "<source image or scan id>"
-    string aomma:contractVersion = "0.1"
+    string aomma:contractVersion = "0.4"
 }
 ```
 
 Each object prim's own `customData` adds `aomma:objectId`, a stable ID that
-survives re-runs when AommA regenerates the same object, so edits can refer to it.
+survives re-runs when AommA regenerates the same object, so edits can refer to it,
+and `aomma:label`. Today the ID is the run's placement name (such as `chair_2`), which
+is not yet guaranteed to survive a re-run.
 
-### `edits.usda` (planned)
+AommA writes it into the run folder (`scanapi.write_layer` in AommA): root `/AommA`
+(the default prim), objects at `/AommA/Objects/<name>`, each referencing its asset and
+carrying one `matrix4d xformOp:transform` relative to `/AommA/Objects`, so an edit's
+override of that op replaces exactly what AommA wrote. The run's floor and walls are
+included: they are AommA's guesses, not the scan's, and can be judged in a review.
 
-Overrides written by the user in AommACapture: moved, deleted or approved
-prims, authored as `over` on the `aomma.usda` prim paths. AommA reads it as
-hard constraints on the next run and must not write it.
+### `edits.usda`
+
+Overrides written by the user in the visionOS app's review (`EditsUSDWriter` in
+`CaptureKit`), authored as `over`s on the `aomma.usda` prim paths, nested by
+path. It is written into the review folder (below), not the scan folder, and
+holds only edited or approved objects:
+
+- moved or turned: `matrix4d xformOp:transform` (the new transform relative to
+  the parent prim) and `uniform token[] xformOpOrder = ["xformOp:transform"]`;
+- deleted: `active = false`;
+- approved: `customData = { bool "aomma:approved" = 1 }`.
+
+The layer's own `customData` carries `aomma:contractVersion`, `aomma:runId`
+and `aomma:source` (the scan). AommA reads it as hard constraints on the next
+run and must not write it.
+
+## Reviews
+
+A review is one person's verdict on one AommA run, made in the room on Apple
+Vision Pro after aligning the result to it. The app writes
+`Documents/Reviews/<scan>-<unix timestamp>/` holding `review.json` and
+`edits.usda`, and posts the folder, zipped, to `POST /scans/<scan>/reviews`.
+
+### `review.json`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `contractVersion` | string | "0.4" |
+| `scan` | string | AommA's scan folder name |
+| `runId` | string | the run reviewed |
+| `created` | string | ISO 8601 |
+| `device`, `app` | string | model identifier and app version |
+| `alignment` | object or absent | `headsetFromScan` (16 floats: scan frame to the headset's world), `report` (below), `placement` ("auto" or "manual"), `scope` ("whole" or "room") |
+| `objects` | [object] | one per object in the result (below) |
+| `note` | string | free text on the whole result |
+
+`report`: `rms` (metres, point-to-plane, of inliers within 10 cm), `inlierFraction`,
+`coverage`, `wellConstrained`, `iterations`, `sourcePoints`. An alignment is only
+accepted at `rms` under 0.03 and `inlierFraction` of at least 0.4.
+
+Each object: `objectId`, `primPath`, `judgment` ("notJudged", "approved",
+"wrongPosition", "wrongSize", "wrongType", "shouldNotExist"), `note`, `deleted`,
+and when moved `parentFromObject` and `scanFromObject` (16 floats each: relative
+to the parent prim, and to the scan frame), and when measured `distance`
+(`median` and `p90`, metres: over the object's vertices, the distance to the
+nearest point of the headset's live mesh, capped at 0.15).
+
+## AommA endpoints
+
+The apps call AommA's dashboard server (`aomma dashboard`). All of these exist on
+the AommA side (`scanapi.py` and `dashboard.py` in AommA). `POST /scans` refuses a
+scan whose manifest has an unknown major `contractVersion` (400). `GET /scans/<scan>/result`
+is built on request from the newest run of the scan that has a scene, and rebuilt when
+that run changes. Reviews are kept in AommA's `reviews/<scan>/<review folder>/`;
+a review whose `review.json` names another scan, or an unknown major version, gets 400.
+Reading `edits.usda` as constraints on the next run is planned on the AommA side.
+
+| Endpoint | Request | Answer |
+| --- | --- | --- |
+| `POST /runs` | `image/jpeg` | 201, `{"run": "<run folder>"}` |
+| `POST /scans` | `application/zip` of a scan folder, optional `?name=` | 201, `{"scan": "<scan folder>"}` |
+| `GET /scans` | | 200, `[{"scan", "created" (ISO 8601), "platform", "latestRun" (or null)}]` |
+| `GET /scans/<scan>/files/<path>` | | 200, a file of the scan folder, such as `mesh.usda` |
+| `GET /scans/<scan>/result` | | 200, `result.json` for the latest run with a result (below), 404 if none |
+| `GET /scans/<scan>/result/<path>` | | 200, a file of that result, such as `scene.usdz` |
+| `POST /scans/<scan>/reviews` | `application/zip` of a review folder | 201, `{"review": "<review folder>"}` |
+
+`result.json`:
+
+```json
+{
+  "scan": "Scan-Office-1760000000",
+  "runId": "<run folder name>",
+  "contractVersion": "0.4",
+  "scene": "scene.usdz",
+  "objects": [ { "objectId": "sofa-1", "primPath": "/AommA/Objects/Sofa_01", "label": "sofa" } ]
+}
+```
+
+`scene.usdz` is `aomma.usda` flattened for display: AommA's generated objects
+only (not the scan's layers, which the app fetches itself), in the scan's world
+frame, metres, Y up, with prim names unchanged so the app can find each object
+by the last component of its `primPath`. RealityKit cannot compose layers or
+read `customData`, which is why the object list travels in `result.json`.
 
 ## Compatibility
 
@@ -264,5 +403,7 @@ hard constraints on the next run and must not write it.
   (this repo for now).
 - Whether the world frame should be anchored to a real-world location (the
   Location aligned requirement) before the first consumer, and how that is recorded in the manifest.
+  The visionOS app keeps a world anchor per aligned scan on the headset, which is
+  local to that device, not a shared location.
 - Whether `parametric.usdz` and `mesh.usda` stay separate files or become
   variants of one layered scene.

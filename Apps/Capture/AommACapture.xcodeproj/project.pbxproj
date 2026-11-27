@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A10000000000000000000010 /* CaptureKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000012 /* CaptureKit */; };
+		A10000000000000000000011 /* CaptureKitUI in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000013 /* CaptureKitUI */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		A10000000000000000000001 /* AommACapture.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AommACapture.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -23,6 +28,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000010 /* CaptureKit in Frameworks */,
+				A10000000000000000000011 /* CaptureKitUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -64,6 +71,10 @@
 				A10000000000000000000002 /* AommACapture */,
 			);
 			name = AommACapture;
+			packageProductDependencies = (
+				A10000000000000000000012 /* CaptureKit */,
+				A10000000000000000000013 /* CaptureKitUI */,
+			);
 			productName = AommACapture;
 			productReference = A10000000000000000000001 /* AommACapture.app */;
 			productType = "com.apple.product-type.application";
@@ -85,6 +96,9 @@
 				Base,
 			);
 			mainGroup = A10000000000000000000004;
+			packageReferences = (
+				A10000000000000000000014 /* XCLocalSwiftPackageReference "../../Packages/CaptureKit" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000005 /* Products */;
 			projectDirPath = "";
@@ -283,6 +297,24 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A10000000000000000000014 /* XCLocalSwiftPackageReference "../../Packages/CaptureKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../Packages/CaptureKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A10000000000000000000012 /* CaptureKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CaptureKit;
+		};
+		A10000000000000000000013 /* CaptureKitUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CaptureKitUI;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A10000000000000000000009 /* Project object */;
 }

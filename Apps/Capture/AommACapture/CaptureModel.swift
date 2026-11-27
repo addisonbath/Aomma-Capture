@@ -1,4 +1,5 @@
 import ARKit
+import CaptureKit
 import Observation
 import RoomPlan
 
@@ -70,9 +71,9 @@ final class CaptureModel: NSObject {
     /// Session events not yet written to `diagnostics.json`.
     private var hasUnwrittenEvents = false
 
-    private let startDate = Date.now
+    private let folder = ScanFolder()
     /// Everything from this scan is written here: keyframes and shots during the mesh pass, the rest on export.
-    let scanFolder: URL
+    var scanFolder: URL { folder.url }
     private var frameRecorder: FrameRecorder?
     private var shotRecorder: ShotRecorder?
     private var keyframeTask: Task<Void, Never>?
@@ -91,7 +92,6 @@ final class CaptureModel: NSObject {
         let arSession = ARSession()
         self.arSession = arSession
         self.captureView = RoomCaptureView(frame: .zero, arSession: arSession)
-        scanFolder = URL.documentsDirectory.appending(path: "Scan-\(Int(startDate.timeIntervalSince1970))")
         super.init()
         captureView.captureSession.delegate = self
     }
@@ -134,7 +134,9 @@ final class CaptureModel: NSObject {
         diagnostics.switchSamples = []
         recordSwitchSample()
         let configuration = ARWorldTrackingConfiguration()
-        configuration.sceneReconstruction = .mesh
+        // Classified, so mesh.usda carries what each face is (wall, floor, table...).
+        configuration.sceneReconstruction = ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
+            ? .meshWithClassification : .mesh
         configuration.initialWorldMap = worldMap
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             configuration.frameSemantics.insert(.sceneDepth)
@@ -403,9 +405,10 @@ final class CaptureModel: NSObject {
 
             urls.append(try writeDiagnostics())
 
-            let captureURL = folder.appending(path: "capture.json")
-            try await captureInfo().write(to: captureURL)
-            urls.append(captureURL)
+            try self.folder.writeManifest()
+            urls.append(folder.appending(path: "manifest.json"))
+            try await writeCaptureInfo()
+            urls.append(folder.appending(path: "capture.json"))
 
             exportURLs = urls
         } catch {
@@ -422,45 +425,14 @@ final class CaptureModel: NSObject {
         return url
     }
 
-    /// Contents of `capture.json`: what made the scan and what it holds.
-    private func captureInfo() async throws -> Data {
-        struct App: Encodable { var version: String; var build: String }
-        struct Info: Encodable {
-            var app: App
-            var device: String
-            var os: String
-            var created: Date
-            var rooms: Int
-            var shots: Int
-            var keyframes: Int
-            var marker: MarkerBoard
-            var files: [String]
-        }
-
-        let bundle = Bundle.main.infoDictionary ?? [:]
-        // Everything in the scan folder, including keyframes and shots, except this file.
-        var files: [String] = []
-        let enumerator = FileManager.default.enumerator(atPath: scanFolder.path(percentEncoded: false))
-        while let path = enumerator?.nextObject() as? String {
-            if enumerator?.fileAttributes?[.type] as? FileAttributeType == .typeRegular, path != "capture.json" {
-                files.append(path)
-            }
-        }
-        files.sort()
-
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(Info(
-            app: App(version: bundle["CFBundleShortVersionString"] as? String ?? "", build: bundle["CFBundleVersion"] as? String ?? ""),
-            device: deviceModel,
-            os: UIDevice.current.systemVersion,
-            created: startDate,
+    /// Writes `capture.json`: what made the scan and what it holds.
+    private func writeCaptureInfo() async throws {
+        try folder.writeCaptureInfo(CaptureInfo(
+            created: folder.created,
             rooms: rooms.count,
             shots: await shotRecorder?.count ?? 0,
             keyframes: recordedFrameCount,
-            marker: MarkerBoard(measuredSquareMillimetres: measuredSquareMillimetres),
-            files: files
+            marker: MarkerBoard(measuredSquareMillimetres: measuredSquareMillimetres)
         ))
     }
 
@@ -469,7 +441,7 @@ final class CaptureModel: NSObject {
     func updateMarkerMeasurement() async {
         guard phase == .review, FileManager.default.fileExists(atPath: scanFolder.appending(path: "capture.json").path(percentEncoded: false)) else { return }
         do {
-            try await captureInfo().write(to: scanFolder.appending(path: "capture.json"))
+            try await writeCaptureInfo()
         } catch {
             errorMessage = error.localizedDescription
         }

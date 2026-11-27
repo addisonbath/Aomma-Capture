@@ -1,3 +1,5 @@
+import CaptureKit
+import CaptureKitUI
 import SwiftUI
 
 /// Shows a photo that was just taken and sends it to AommA to start a run.
@@ -27,11 +29,7 @@ struct PhotoSendView: View {
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
 
-                TextField("AommA address, e.g. http://192.168.1.20:8765", text: $address)
-                    .textFieldStyle(.roundedBorder)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                AddressField(address: $address)
 
                 switch state {
                 case .ready:

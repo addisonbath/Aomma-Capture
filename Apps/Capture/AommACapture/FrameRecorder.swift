@@ -1,4 +1,5 @@
 import ARKit
+import CaptureKit
 import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
@@ -134,7 +135,7 @@ actor FrameRecorder {
             kCGImagePropertyExifDictionary: exif,
             kCGImagePropertyTIFFDictionary: [
                 kCGImagePropertyTIFFMake: "Apple",
-                kCGImagePropertyTIFFModel: deviceModel,
+                kCGImagePropertyTIFFModel: DeviceInfo.model,
                 kCGImagePropertyTIFFSoftware: "AommACapture \(bundle["CFBundleShortVersionString"] as? String ?? "")",
                 kCGImagePropertyTIFFOrientation: CGImagePropertyOrientation.up.rawValue,
             ],
@@ -165,15 +166,3 @@ actor FrameRecorder {
         return data
     }
 }
-
-/// A 4x4 matrix as 16 floats, column-major.
-func flatten(_ t: simd_float4x4) -> [Float] {
-    [t.columns.0, t.columns.1, t.columns.2, t.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
-}
-
-/// The device's model identifier, such as "iPad8,9".
-let deviceModel: String = {
-    var machine = utsname()
-    uname(&machine)
-    return withUnsafeBytes(of: machine.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-}()
