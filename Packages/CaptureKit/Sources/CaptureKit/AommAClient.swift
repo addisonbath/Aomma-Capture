@@ -56,7 +56,7 @@ public struct AommAClient: Sendable {
         /// ISO 8601, as AommA writes it; kept as text so a format variation can't fail the whole list.
         public var created: String?
         public var platform: String?
-        /// The newest run made from this scan that has a result, or nil.
+        /// The newest run made from this scan, or nil; `runs(scan:)` lists those with a result.
         public var latestRun: String?
 
         public var id: String { scan }
@@ -68,15 +68,41 @@ public struct AommAClient: Sendable {
         return try decode([RemoteScan].self, body: body, response: response, expecting: 200)
     }
 
-    /// AommA's latest result for a scan, from `GET /scans/<scan>/result`.
-    public func result(scan: String) async throws -> AommAResult {
-        let (body, response) = try await URLSession.shared.data(for: request(["scans", scan, "result"], method: "GET"))
+    /// A run of a scan that has a result, as `GET /scans/<scan>/runs` lists it.
+    public struct RemoteRun: Codable, Sendable, Identifiable, Hashable {
+        /// The run folder's name in AommA's `runs/`, which is also the result's `runId`.
+        public var run: String
+        /// ISO 8601, when the run was made; kept as text.
+        public var created: String?
+        /// The input shot the run was made from, such as "005".
+        public var shot: String?
+        /// How many objects the run places, the room's floor and walls included.
+        public var objects: Int
+
+        public var id: String { run }
+    }
+
+    /// The scan's runs that have a result, newest first, from `GET /scans/<scan>/runs`.
+    public func runs(scan: String) async throws -> [RemoteRun] {
+        let (body, response) = try await URLSession.shared.data(for: request(["scans", scan, "runs"], method: "GET"))
+        return try decode([RemoteRun].self, body: body, response: response, expecting: 200)
+    }
+
+    /// AommA's result for a scan: of the run named `run` (`GET /scans/<scan>/runs/<run>/result`), or of the
+    /// newest run with one when `run` is nil (`GET /scans/<scan>/result`).
+    public func result(scan: String, run: String? = nil) async throws -> AommAResult {
+        let (body, response) = try await URLSession.shared.data(for: request(Self.resultPath(scan: scan, run: run), method: "GET"))
         return try decode(AommAResult.self, body: body, response: response, expecting: 200)
     }
 
-    /// Downloads a file of the scan's latest result (`GET /scans/<scan>/result/<path>`) to `destination`.
-    public func downloadResultFile(scan: String, path: String, to destination: URL) async throws {
-        try await download(["scans", scan, "result"] + path.split(separator: "/").map(String.init), to: destination)
+    /// Downloads a file of a result, such as `scene.usdz`, to `destination`: of the run named `run`, or of the
+    /// newest run's when `run` is nil.
+    public func downloadResultFile(scan: String, run: String? = nil, path: String, to destination: URL) async throws {
+        try await download(Self.resultPath(scan: scan, run: run) + path.split(separator: "/").map(String.init), to: destination)
+    }
+
+    static func resultPath(scan: String, run: String?) -> [String] {
+        run.map { ["scans", scan, "runs", $0, "result"] } ?? ["scans", scan, "result"]
     }
 
     /// Downloads a file of the scan folder itself (`GET /scans/<scan>/files/<path>`), such as `mesh.usda`, to `destination`.

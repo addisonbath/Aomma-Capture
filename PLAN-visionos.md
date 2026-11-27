@@ -16,8 +16,16 @@ Still to do:
   meshing is unchecked.
 - On Vision Pro: everything under "Risks to check early", plus whether gestures
   feel right (handle drag and turn, object drag and turn, taps for measuring).
-- In the AommA repo: the endpoints under "AommA endpoints". The review cannot
-  load anything until they exist.
+- AommA's endpoints exist (27 Nov) and were checked from the Mac with the app's
+  own client: `LiveAommATests` (opt-in, `AOMMA_ADDRESS` and `AOMMA_SCAN`) lists
+  scans, fetches a result, `scene.usdz` and `mesh.usda`, and sends a review that
+  AommA composes over `aomma.usda`; `Tools/check_scene_load.swift` loads
+  `scene.usdz` with RealityKit and finds every object by prim name (36 of 36 on an
+  OfficeScan run, transforms within 1e-6 of `aomma.usda`). That found
+  `edits.usda`'s layer header written as `customData`, which USD refuses to
+  parse; it is `customLayerData` now.
+- The person chooses which run to review (contract 0.5): the newest run is often a
+  shell-only one, walls and floor without furniture.
 
 Where the build differs from the plan below:
 

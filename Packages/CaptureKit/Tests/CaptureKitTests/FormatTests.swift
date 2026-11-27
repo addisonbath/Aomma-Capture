@@ -102,6 +102,7 @@ struct EditsTests {
         let text = EditsUSDWriter.text(for: [moved, deleted, approved, untouched], scan: "Scan-1", runId: "run-7")
 
         #expect(text.hasPrefix("#usda 1.0\n"))
+        #expect(text.contains("customLayerData = {"), "a layer's metadata takes customLayerData; customData fails to parse")
         #expect(text.contains("string \"aomma:runId\" = \"run-7\""))
         #expect(text.contains("over \"AommA\""))
         #expect(text.components(separatedBy: "over \"Objects\"").count == 2, "one shared parent")

@@ -163,26 +163,37 @@ private struct ReviewView: View {
         let review = model.review
         Section("AommA server") {
             AddressField(address: $address)
-            Button(review.isRefreshing ? "Refreshing…" : "Refresh scans") {
-                Task { await review.refreshScans(client: client) }
+            Button(review.isRefreshing ? "Refreshing…" : review.chosenScan == nil ? "Refresh scans" : "Refresh runs") {
+                Task {
+                    if let scan = review.chosenScan {
+                        await review.chooseRun(of: scan, client: client)
+                    } else {
+                        await review.refreshScans(client: client)
+                    }
+                }
             }
             .disabled(review.isRefreshing)
         }
-        Section {
+        if let scan = review.chosenScan {
+            runsSection(of: scan)
+        } else {
+            scansSection
+        }
+    }
+
+    private var scansSection: some View {
+        let review = model.review
+        return Section {
             if review.scans.isEmpty {
                 Text("No scans listed yet. Refresh to ask AommA.").foregroundStyle(.secondary)
             }
             ForEach(review.scans) { scan in
                 Button {
-                    Task {
-                        guard await openSpace() else { return }
-                        model.session.showsLiveMesh = false
-                        await review.load(scan, client: client)
-                    }
+                    Task { await review.chooseRun(of: scan, client: client) }
                 } label: {
                     VStack(alignment: .leading) {
                         Text(scan.scan)
-                        Text([scan.platform, scan.latestRun.map { "run \($0)" } ?? "no result yet"].compactMap { $0 }.joined(separator: " · "))
+                        Text([scan.platform, scan.latestRun.map { "newest run \($0)" } ?? "no runs yet"].compactMap { $0 }.joined(separator: " · "))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -192,9 +203,50 @@ private struct ReviewView: View {
         } header: {
             Text("Scans")
         } footer: {
-            Text("Pick a scan to bring its latest AommA result into the room.")
+            Text("Pick a scan, then which of its AommA runs to bring into the room.")
         }
         .task { if review.scans.isEmpty { await review.refreshScans(client: client) } }
+    }
+
+    private func runsSection(of scan: AommAClient.RemoteScan) -> some View {
+        let review = model.review
+        return Section {
+            Button("All scans", systemImage: "chevron.backward") { review.backToScans() }
+            if review.isRefreshing {
+                ProgressView("Listing runs")
+            } else if review.runs.isEmpty {
+                Text("No run of this scan has a result yet.").foregroundStyle(.secondary)
+            }
+            ForEach(review.runs) { run in
+                Button {
+                    Task {
+                        guard await openSpace() else { return }
+                        model.session.showsLiveMesh = false
+                        await review.load(scan, run: run, client: client)
+                    }
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(run.run)
+                        Text(Self.runDetail(run))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text(scan.scan)
+        } footer: {
+            Text("Newest first. The object count includes the room's floor and walls.")
+        }
+    }
+
+    private static func runDetail(_ run: AommAClient.RemoteRun) -> String {
+        var parts = ["\(run.objects) object\(run.objects == 1 ? "" : "s")"]
+        if let shot = run.shot { parts.append("shot \(shot)") }
+        if let created = run.created, let date = try? Date(created, strategy: .iso8601) {
+            parts.append(date.formatted(date: .abbreviated, time: .shortened))
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

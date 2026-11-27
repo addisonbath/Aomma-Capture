@@ -1,6 +1,9 @@
 # Scan and layer contract
 
-Version: 0.4 (draft)
+Version: 0.5 (draft)
+
+0.5 adds `GET /scans/<scan>/runs` and a chosen run's result, so a review can be of any
+run of a scan, not only the newest.
 
 This is the interface between AommACapture (producer of scans and reviews) and AommA
 (consumer of scans and reviews, producer of generated-object layers). The two projects live
@@ -85,7 +88,7 @@ Written on every export, before `capture.json` (`ScanFolder.writeManifest` in `C
 
 ```json
 {
-  "contractVersion": "0.4",
+  "contractVersion": "0.5",
   "scanId": "Scan-1760000000",
   "createdAt": "2026-11-16T12:00:00Z",
   "producer": { "app": "AommACapture", "version": "0.1", "build": "1", "device": "iPad8,9", "platform": "iOS" },
@@ -279,14 +282,14 @@ AommA never overwrites `edits.usda`.
 ### `aomma.usda`
 
 Generated objects, laid out in the scan's world frame (same units, up axis and
-origin). Each generated prim, and the layer's root, carries provenance as USD
-`customData`:
+origin). Each generated prim, and the root prim `/AommA`, carries provenance as USD
+`customData` (the layer itself carries the same as `customLayerData`):
 
 ```
 customData = {
     string aomma:runId = "<run folder name>"
     string aomma:source = "<source image or scan id>"
-    string aomma:contractVersion = "0.4"
+    string aomma:contractVersion = "0.5"
 }
 ```
 
@@ -313,8 +316,8 @@ holds only edited or approved objects:
 - deleted: `active = false`;
 - approved: `customData = { bool "aomma:approved" = 1 }`.
 
-The layer's own `customData` carries `aomma:contractVersion`, `aomma:runId`
-and `aomma:source` (the scan). AommA reads it as hard constraints on the next
+The layer's own metadata, `customLayerData` (USD allows `customData` only on
+prims), carries `aomma:contractVersion`, `aomma:runId` and `aomma:source` (the scan). AommA reads it as hard constraints on the next
 run and must not write it.
 
 ## Reviews
@@ -328,7 +331,7 @@ Vision Pro after aligning the result to it. The app writes
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `contractVersion` | string | "0.4" |
+| `contractVersion` | string | "0.5" |
 | `scan` | string | AommA's scan folder name |
 | `runId` | string | the run reviewed |
 | `created` | string | ISO 8601 |
@@ -352,9 +355,11 @@ nearest point of the headset's live mesh, capped at 0.15).
 
 The apps call AommA's dashboard server (`aomma dashboard`). All of these exist on
 the AommA side (`scanapi.py` and `dashboard.py` in AommA). `POST /scans` refuses a
-scan whose manifest has an unknown major `contractVersion` (400). `GET /scans/<scan>/result`
-is built on request from the newest run of the scan that has a scene, and rebuilt when
-that run changes. Reviews are kept in AommA's `reviews/<scan>/<review folder>/`;
+scan whose manifest has an unknown major `contractVersion` (400). A result is built on
+request from a run of the scan that has a scene, and rebuilt when that run changes or was
+built under another contract version: `GET /scans/<scan>/result` is the newest such run's,
+`GET /scans/<scan>/runs/<run>/result` the one the person chose from `GET /scans/<scan>/runs`
+(from 0.5). Reviews are kept in AommA's `reviews/<scan>/<review folder>/`;
 a review whose `review.json` names another scan, or an unknown major version, gets 400.
 Reading `edits.usda` as constraints on the next run is planned on the AommA side.
 
@@ -364,8 +369,11 @@ Reading `edits.usda` as constraints on the next run is planned on the AommA side
 | `POST /scans` | `application/zip` of a scan folder, optional `?name=` | 201, `{"scan": "<scan folder>"}` |
 | `GET /scans` | | 200, `[{"scan", "created" (ISO 8601), "platform", "latestRun" (or null)}]` |
 | `GET /scans/<scan>/files/<path>` | | 200, a file of the scan folder, such as `mesh.usda` |
+| `GET /scans/<scan>/runs` | | 200, the scan's runs with a result, newest first: `[{"run", "created" (ISO 8601), "shot", "objects" (count, floor and walls included)}]` (from 0.5) |
 | `GET /scans/<scan>/result` | | 200, `result.json` for the latest run with a result (below), 404 if none |
 | `GET /scans/<scan>/result/<path>` | | 200, a file of that result, such as `scene.usdz` |
+| `GET /scans/<scan>/runs/<run>/result` | | 200, `result.json` for that run, 404 if it is not a run of this scan with a result (from 0.5) |
+| `GET /scans/<scan>/runs/<run>/result/<path>` | | 200, a file of that run's result (from 0.5) |
 | `POST /scans/<scan>/reviews` | `application/zip` of a review folder | 201, `{"review": "<review folder>"}` |
 
 `result.json`:
@@ -374,7 +382,7 @@ Reading `edits.usda` as constraints on the next run is planned on the AommA side
 {
   "scan": "Scan-Office-1760000000",
   "runId": "<run folder name>",
-  "contractVersion": "0.4",
+  "contractVersion": "0.5",
   "scene": "scene.usdz",
   "objects": [ { "objectId": "sofa-1", "primPath": "/AommA/Objects/Sofa_01", "label": "sofa" } ]
 }

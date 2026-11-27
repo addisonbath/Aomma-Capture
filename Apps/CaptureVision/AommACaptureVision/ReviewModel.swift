@@ -41,6 +41,9 @@ final class ReviewModel {
     var errorMessage: String?
     private(set) var scans: [AommAClient.RemoteScan] = []
     private(set) var isRefreshing = false
+    /// The scan whose runs are listed for choosing, and those runs (newest first).
+    private(set) var chosenScan: AommAClient.RemoteScan?
+    private(set) var runs: [AommAClient.RemoteRun] = []
 
     private(set) var scanName: String?
     private(set) var result: AommAResult?
@@ -125,21 +128,40 @@ final class ReviewModel {
         }
     }
 
-    /// Downloads the scan's latest result and mesh (cached), builds the entities,
+    /// Lists the scan's runs that have a result, for the person to choose one.
+    func chooseRun(of scan: AommAClient.RemoteScan, client: AommAClient) async {
+        chosenScan = scan
+        runs = []
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            runs = try await client.runs(scan: scan.scan)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Back from a scan's runs to the list of scans.
+    func backToScans() {
+        chosenScan = nil
+        runs = []
+    }
+
+    /// Downloads the chosen run's result and the scan's mesh (cached), builds the entities,
     /// and restores a saved alignment if there is one. Needs the immersive space open.
-    func load(_ scan: AommAClient.RemoteScan, client: AommAClient) async {
+    func load(_ scan: AommAClient.RemoteScan, run: AommAClient.RemoteRun, client: AommAClient) async {
         unload()
         scanName = scan.scan
         do {
             stage = .loading("Fetching AommA's result")
-            let result = try await client.result(scan: scan.scan)
+            let result = try await client.result(scan: scan.scan, run: run.run)
             self.result = result
 
             let cache = URL.cachesDirectory.appending(path: "Scans").appending(path: scan.scan)
             let sceneURL = cache.appending(path: "runs").appending(path: result.runId).appending(path: result.scene)
             if !FileManager.default.fileExists(atPath: sceneURL.path(percentEncoded: false)) {
                 stage = .loading("Downloading the scene")
-                try await client.downloadResultFile(scan: scan.scan, path: result.scene, to: sceneURL)
+                try await client.downloadResultFile(scan: scan.scan, run: result.runId, path: result.scene, to: sceneURL)
             }
             let meshURL = cache.appending(path: "mesh.usda")
             if !FileManager.default.fileExists(atPath: meshURL.path(percentEncoded: false)) {

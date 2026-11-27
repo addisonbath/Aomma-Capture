@@ -104,7 +104,8 @@ public struct Review: Codable, Sendable {
 ///
 /// A moved object gets a single `xformOp:transform` (its new transform relative
 /// to its parent), a deleted one `active = false`, an approved one
-/// `customData` `aomma:approved`. Objects with no edit and no approval are left out.
+/// `customData` `aomma:approved`. The provenance is the layer's
+/// `customLayerData`: USD allows `customData` only on prims. Objects with no edit and no approval are left out.
 /// Stopgap text writer until the OpenUSD core is integrated.
 public enum EditsUSDWriter {
     public static func text(for objects: [ObjectReview], scan: String, runId: String) -> String {
@@ -134,7 +135,7 @@ public enum EditsUSDWriter {
         var out = """
         #usda 1.0
         (
-            customData = {
+            customLayerData = {
                 string "aomma:contractVersion" = "\(scanContractVersion)"
                 string "aomma:runId" = "\(escaped(runId))"
                 string "aomma:source" = "\(escaped(scan))"
