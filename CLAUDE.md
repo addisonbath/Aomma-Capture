@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-The repository is at an early stage: it holds the iOS capture app (`Apps/Capture`) and the Swift package of its platform-independent code (`Packages/CaptureKit`). Most of what follows describes intent, not existing implementation. Do not assume a component or command exists until it is in the repo, and update this file as decisions are made.
+The repository is at an early stage: it holds the iOS capture app (`Apps/Capture`), a visionOS capture and review app (`Apps/CaptureVision`) and the Swift package they share (`Packages/CaptureKit`). Most of what follows describes intent, not existing implementation. Do not assume a component or command exists until it is in the repo, and update this file as decisions are made.
 
 ## What AommACapture is
 
@@ -50,6 +50,14 @@ In review, "Send scan to AommA" (`ScanSendView`) zips the current scan folder wi
 
 Code that depends on no capture API: the scan folder format (`ScanFolder`, `CaptureInfo`, `Manifest`), `MeshChunk` with `MeshUSDWriter` and `MeshUSDReader`, `ImageRotation`'s maths, `MarkerBoard`, `SurfaceClass`, `AommAClient`, the review types and `EditsUSDWriter`, and the alignment maths (`YawTransform`, `VoxelGrid`, `SurfaceSamples`, `FloorEstimate`, `CoarseAligner`, `YawICP`). The `CaptureKit` target must not import ARKit, RealityKit or UIKit, so it builds and tests on the Mac; each app adapts its own capture types into it (for example `MeshChunk.init(_: ARMeshAnchor)` lives in the iOS app). `CaptureKitUI` holds SwiftUI views both apps use (`ScanSendView`, `AddressField`). This is the seam the C++ core will later sit behind.
 
+## visionOS app: `Apps/CaptureVision`
+
+Plan and status in `PLAN-visionos.md`. Built, never yet run on a device. visionOS has no RoomPlan, no LiDAR depth, and camera images only through the Enterprise API (an entitlement plus a license file Apple grants to organization accounts, even for development builds), so this app does not produce levels 1 or 3. ARKit data arrives only while the app's mixed `ImmersiveSpace` is open, and none of the providers runs in the simulator. `SpatialSession` owns the one `ARKitSession` (world tracking, scene reconstruction with classification, planes, rooms).
+
+- **Capture** (`VisionCapture`): writes a scan folder with `mesh.usda` (faces classified), `planes.json`, `roomsVision.json`, `poses.json` (head poses at 10 Hz), `manifest.json` and `capture.json`, in the session's world frame. It keeps mesh and plane anchors that ARKit drops out of range.
+- **Review** (`ReviewModel`): lists scans from AommA, downloads the latest result (`result.json` and `scene.usdz`) and the scan's `mesh.usda`, and shows them under one `scanRoot` entity whose transform is the scan frame in the headset's world. Alignment has four unknowns (yaw and translation; both frames are gravity-aligned): the floor height from the largest floor plane against `FloorEstimate`, a rough placement found by `CoarseAligner` (5-degree, 20 cm search of the wall floor plan) or by dragging the orange handle, then `YawICP` (point-to-plane, gates 50, 25, 10 cm, fitted to structure-classified surfaces). A fit is accepted only under 3 cm RMS with 40% of the live mesh matching; it is saved as a `WorldAnchor` placed near the wearer plus the scan's offset from it (`AlignmentStore`), and restored when the system relocalizes. "Current room only" fits to the current `RoomAnchor`'s meshes, for multi-room scans that disagree between rooms. Then objects can be moved along the floor, turned, deleted, approved and judged; distances to the live mesh are measured per object (median and 90th percentile) and shown as colours; two taps on the live mesh measure a length. "Send review" writes `review.json` and `edits.usda` to `Documents/Reviews/` and posts them.
+- The review depends on AommA endpoints (`GET /scans`, `GET /scans/<scan>/result`, files under it, `GET /scans/<scan>/files/<path>`, `POST /scans/<scan>/reviews`), specified in `docs/scan-contract.md` and served by AommA's dashboard; the app has not yet been run against them.
+
 ## Commands
 
 Build the capture app without signing (RoomPlan needs a LiDAR device, so it cannot run in the simulator):
@@ -59,13 +67,20 @@ xcodebuild -project Apps/Capture/AommACapture.xcodeproj -scheme AommACapture \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
+Build the visionOS app without signing:
+
+```sh
+xcodebuild -project Apps/CaptureVision/AommACaptureVision.xcodeproj -scheme AommACaptureVision \
+  -destination 'generic/platform=visionOS' CODE_SIGNING_ALLOWED=NO build
+```
+
 Test the shared package on the Mac (image rotation, USD write and read, edits, manifest, and alignment against synthetic rooms; add `-c release` for realistic alignment timings):
 
 ```sh
 cd Packages/CaptureKit && swift test
 ```
 
-The Xcode project uses file-system-synchronized groups: files added under `Apps/Capture/AommACapture/` are picked up without editing `project.pbxproj`. It references `Packages/CaptureKit` as a local package. The app has no test target and there is no lint setup; tests live in the package.
+Both Xcode projects use file-system-synchronized groups: files added under `Apps/Capture/AommACapture/` or `Apps/CaptureVision/AommACaptureVision/` are picked up without editing `project.pbxproj`. Both reference `Packages/CaptureKit` as a local package. The apps have no test targets and there is no lint setup; tests live in the package.
 
 ## Decisions made
 
