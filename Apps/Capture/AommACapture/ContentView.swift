@@ -88,8 +88,6 @@ struct ContentView: View {
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 200)
-                        Toggle("Marker up", isOn: $model.isMarkerUp)
-                            .fixedSize()
                     }
                     HStack {
                         TextField("Shot label (optional)", text: $model.shotLabel)

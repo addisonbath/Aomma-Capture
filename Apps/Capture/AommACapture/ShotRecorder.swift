@@ -18,8 +18,6 @@ struct RecordedShot: Encodable, Sendable {
     /// Short description typed by the user, or "".
     var label: String
     var role: ShotRole
-    /// Whether the user said the printed marker (`MarkerBoard`) was up in the room.
-    var markerUp: Bool
     /// Whether `ARSession.captureHighResolutionFrame` gave the image, rather than the video frame.
     var highResolution: Bool
     /// Timestamp of the frame the depth and confidence came from.
@@ -31,7 +29,7 @@ struct RecordedShot: Encodable, Sendable {
     var worldMappingStatus: String
 
     private enum CodingKeys: String, CodingKey {
-        case label, role, markerUp, highResolution, depthTimestamp, depthTransform, rotation, trackingState, worldMappingStatus
+        case label, role, highResolution, depthTimestamp, depthTransform, rotation, trackingState, worldMappingStatus
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -39,7 +37,6 @@ struct RecordedShot: Encodable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(label, forKey: .label)
         try container.encode(role, forKey: .role)
-        try container.encode(markerUp, forKey: .markerUp)
         try container.encode(highResolution, forKey: .highResolution)
         try container.encode(depthTimestamp, forKey: .depthTimestamp)
         try container.encode(depthTransform, forKey: .depthTransform)
@@ -69,7 +66,6 @@ actor ShotRecorder {
         _ snapshot: FrameSnapshot,
         label: String,
         role: ShotRole,
-        markerUp: Bool,
         highResolution: Bool,
         depthTimestamp: TimeInterval,
         depthTransform: simd_float4x4,
@@ -82,7 +78,6 @@ actor ShotRecorder {
             frame: frame,
             label: label,
             role: role,
-            markerUp: markerUp,
             highResolution: highResolution,
             depthTimestamp: depthTimestamp,
             depthTransform: flatten(snapshot.rotation.transform(depthTransform)),

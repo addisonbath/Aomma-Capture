@@ -121,8 +121,7 @@ Written on every export (`CaptureInfo` in `CaptureKit`). Counts a platform does 
 
 `marker` describes the ChArUco board printed by `Tools/make_marker_board.py`
 (`MarkerBoard.swift`). It is written for every iOS scan. Older scans have no `marker`.
-Whether the board is in a shot is found by detecting it in the image, not from
-`markerUp`.
+Whether the board is in a shot is found by detecting it in the image.
 
 ```json
 "marker": {"type": "charuco", "dictionary": "DICT_5X5_100", "squaresX": 5, "squaresY": 7,
@@ -181,7 +180,6 @@ every field of `frames.json`, with the same conventions, plus:
 | --- | --- | --- |
 | `label` | string | short description typed in the app, or "" |
 | `role` | string | "input" (where a person would take a photo; given to a run) or "reference" (other positions; only for judging) |
-| `markerUp` | bool | whether the user marked the printed marker as up in the room. Planned: removed; AommA does not read it |
 | `highResolution` | bool | whether `captureHighResolutionFrame` gave the image; if false it is the video frame |
 | `depthTimestamp` | number | timestamp of the frame the depth and confidence came from |
 | `depthTransform` | 16 floats | that frame's camera-to-world transform, turned like the image |
@@ -189,14 +187,13 @@ every field of `frames.json`, with the same conventions, plus:
 | `trackingState` | string | ARKit tracking state when taken |
 | `worldMappingStatus` | string | "notAvailable", "limited", "extending" or "mapped" |
 
-`role` and `markerUp` are absent from scans made before version 0.3; read
-such shots as `"input"`. The app guides reference shots with the marker up first,
-then input shots with it down, and warns but does not block an input shot taken with
-`markerUp` true. `markerUp` is what the user said, not a detection, and adds nothing
-the role does not: a consumer that needs to know whether the board is in a shot
-detects it (OpenCV `CharucoDetector` with the `marker` definition). Planned: the
-app drops the toggle and the field, keeping the prompt to take the board down
-before input shots.
+`role` is absent from scans made before version 0.3; read such shots as
+`"input"`. The app guides reference shots with the marker up first, then input
+shots with it down, and records only the role: reference shots are assumed to
+show the board and input shots not to. A consumer that needs to know whether the
+board is in a shot detects it (OpenCV `CharucoDetector` with the `marker`
+definition). Scans up to early 0.4 also have a `markerUp` bool, what the user
+said rather than a detection; ignore it.
 
 A high-resolution frame often has no depth of its own, so the depth may come
 from the latest video frame: `timestamp` and `depthTimestamp` then differ, and

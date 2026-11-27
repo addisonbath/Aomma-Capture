@@ -41,10 +41,9 @@ final class CaptureModel: NSObject {
     private(set) var shotMessage: String?
     /// Label stored with the next test shot, kept between shots.
     var shotLabel = ""
-    /// Role of the next test shot. Reference shots come first, with the marker up.
+    /// Role of the next test shot. Reference shots come first, with the marker
+    /// up; input shots follow, with it down.
     var shotRole = ShotRole.reference
-    /// Whether the printed marker is up in the room, stored with each shot.
-    var isMarkerUp = true
     /// Test shots taken so far, by role.
     private(set) var referenceShotCount = 0
     private(set) var inputShotCount = 0
@@ -277,7 +276,6 @@ final class CaptureModel: NSObject {
                 snapshot,
                 label: shotLabel,
                 role: shotRole,
-                markerUp: isMarkerUp,
                 highResolution: highResolution,
                 depthTimestamp: depthFrame.timestamp,
                 depthTransform: depthFrame.camera.transform,
@@ -289,15 +287,10 @@ final class CaptureModel: NSObject {
             case .input: inputShotCount += 1
             case .reference: referenceShotCount += 1
             }
-            var message = "Saved \(shotRole.rawValue) shot \(shotCount)" + (highResolution ? "" : " (video resolution)")
-            // Warned, not blocked: the user may know the marker is out of view.
-            let markerInInput = shotRole == .input && isMarkerUp
-            if markerInInput {
-                message += ". Marker up is on: a run must not see the marker"
-            }
+            let message = "Saved \(shotRole.rawValue) shot \(shotCount)" + (highResolution ? "" : " (video resolution)")
             shotMessage = message
             Task {
-                try? await Task.sleep(for: .seconds(markerInInput ? 6 : 3))
+                try? await Task.sleep(for: .seconds(3))
                 if shotMessage == message { shotMessage = nil }
             }
         } catch {
@@ -312,20 +305,19 @@ final class CaptureModel: NSObject {
         return value
     }
 
-    /// What to do next with the marker and shot role, following the protocol:
-    /// reference shots with the marker up first, then input shots with it down.
+    /// What to do next, following the protocol: reference shots with the
+    /// marker up first, then input shots with it down. The role is all that is
+    /// recorded; AommA detects the board in the images.
     var shotGuidance: String {
-        switch (shotRole, isMarkerUp) {
-        case (.reference, false):
-            "Reference shots need the marker up"
-        case (.reference, true) where referenceShotCount >= 4:
+        switch shotRole {
+        case .reference where referenceShotCount >= 4:
             "\(referenceShotCount) reference shots. When done, take the marker down and switch to Input"
-        case (.reference, true):
-            "Reference shot \(referenceShotCount + 1) of 4–6, marker in view, unlike the input positions"
-        case (.input, true):
-            "Take the marker down, then turn off Marker up"
-        case (.input, false):
-            "Input shots: where a person would take a photo"
+        case .reference:
+            "Reference shot \(referenceShotCount + 1) of 4–6, marker up and in view, unlike the input positions"
+        case .input where inputShotCount == 0:
+            "Marker down? Input shots must not see it. Then shoot where a person would take a photo"
+        case .input:
+            "Input shots, marker down: where a person would take a photo"
         }
     }
 
