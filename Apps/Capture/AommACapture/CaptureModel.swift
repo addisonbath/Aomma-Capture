@@ -62,10 +62,6 @@ final class CaptureModel: NSObject {
     private(set) var depthQuality: DepthQuality?
     /// Share of the surfaces seen so far that are well measured.
     private(set) var wellMeasuredFraction: Float = 0
-    /// Whether the depth confidence tint is drawn over the camera image.
-    var showsConfidenceTint = true {
-        didSet { confidenceOverlay?.isHidden = !showsConfidenceTint }
-    }
     var errorMessage: String?
 
     let arSession: ARSession
@@ -76,7 +72,6 @@ final class CaptureModel: NSObject {
     private let meshRenderer = MeshRenderer()
     /// How well each part of the space has been measured, from the mesh pass's depth maps.
     private let coverage = CoverageTracker()
-    private var confidenceOverlay: ConfidenceOverlay?
     private var isMeasuringCoverage = false
     private var lastCoverageTime: TimeInterval = 0
     /// Coverage timings since the last `meshPerformance` sample.
@@ -154,9 +149,6 @@ final class CaptureModel: NSObject {
         meshView.session = arSession
         meshView.delegate = meshRenderer
         self.meshView = meshView
-        let overlay = ConfidenceOverlay(view: meshView)
-        overlay.isHidden = !showsConfidenceTint
-        confidenceOverlay = overlay
 
         diagnostics.switchSamples = []
         recordSwitchSample()
@@ -262,9 +254,9 @@ final class CaptureModel: NSObject {
         }
     }
 
-    /// About ten times a second, adds the latest depth map to the coverage grid
-    /// and shows its confidence tint. Depth only counts once tracking has settled
-    /// and while blur is under `maximumCoverageBlur`; the tint and hints show regardless.
+    /// About ten times a second, adds the latest depth map to the coverage grid.
+    /// Depth only counts once tracking has settled and while blur is under
+    /// `maximumCoverageBlur`; the depth hints update regardless.
     private func measureCoverageIfDue() {
         guard !isMeasuringCoverage, let frame = arSession.currentFrame, frame.timestamp - lastCoverageTime >= 0.1,
               let observation = DepthObservation(frame)
@@ -281,7 +273,7 @@ final class CaptureModel: NSObject {
                 let quality = counts ? coverage.add(observation) : CoverageGrid.quality(of: observation)
                 let elapsed = ContinuousClock.now - start
                 let fraction = coverage.read { $0.wellMeasuredFraction }
-                return (quality, fraction, Double(elapsed.components.attoseconds) / 1e18 + Double(elapsed.components.seconds), observation.confidenceTint())
+                return (quality, fraction, Double(elapsed.components.attoseconds) / 1e18 + Double(elapsed.components.seconds))
             }.value
             isMeasuringCoverage = false
             depthQuality = result.0
@@ -290,9 +282,6 @@ final class CaptureModel: NSObject {
                 coverageFrames += 1
                 coverageSeconds += result.2
                 maxCoverageSeconds = max(maxCoverageSeconds, result.2)
-            }
-            if showsConfidenceTint, phase == .scanningMesh {
-                confidenceOverlay?.show(result.3, for: frame)
             }
         }
     }
@@ -430,7 +419,6 @@ final class CaptureModel: NSObject {
     func finishMeshPass() async {
         keyframeTask?.cancel()
         let anchors = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
-        confidenceOverlay?.isHidden = true
         phase = .processing
         let chunks = anchors.map(MeshChunk.init)
         // Each face's coverage goes into mesh.usda, so AommA can tell measured

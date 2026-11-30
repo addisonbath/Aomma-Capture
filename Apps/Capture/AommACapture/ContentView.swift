@@ -79,13 +79,8 @@ struct ContentView: View {
                         Text(hint)
                             .font(.footnote)
                     }
-                    HStack {
-                        Text("Well measured: \(Int(model.wellMeasuredFraction * 100))% of what's been seen")
-                            .font(.footnote.monospacedDigit())
-                        Toggle("Confidence tint", isOn: $model.showsConfidenceTint)
-                            .font(.footnote)
-                            .fixedSize()
-                    }
+                    Text("Well measured: \(Int(model.wellMeasuredFraction * 100))% of what's been seen")
+                        .font(.footnote.monospacedDigit())
                     if let message = model.shotMessage {
                         Text(message)
                             .font(.footnote)

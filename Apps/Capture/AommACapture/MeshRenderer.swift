@@ -238,8 +238,10 @@ final class MeshRenderer: NSObject, ARSCNViewDelegate, @unchecked Sendable {
         }
     }
 
-    /// Copies the faces, colours each vertex by its coverage score (one lookup
-    /// each), and finds the coverage blocks the mesh's bounding box spans.
+    /// Copies the faces, colours each vertex by its coverage score, and finds
+    /// the coverage blocks the mesh's bounding box spans. The score searches
+    /// neighbouring cells, as the export does: with one cell only, vertices that
+    /// shifted a centimetre as ARKit refined the mesh turned from green to red.
     private static func prepare(_ anchor: ARMeshAnchor, coverage: CoverageTracker?) -> Prepared {
         let mesh = anchor.geometry
         let faces = Data(bytes: mesh.faces.buffer.contents(), count: mesh.faces.count * mesh.faces.indexCountPerPrimitive * mesh.faces.bytesPerIndex)
@@ -263,7 +265,7 @@ final class MeshRenderer: NSObject, ARSCNViewDelegate, @unchecked Sendable {
             high = simd_max(high, point)
         }
         let (scores, blocks) = coverage?.read { grid -> ([Float], Set<SIMD3<Int32>>) in
-            let scores = points.map { grid.score(at: $0, searchingNeighbours: false) }
+            let scores = points.map { grid.score(at: $0) }
             var blocks = Set<SIMD3<Int32>>()
             if !points.isEmpty {
                 let first = grid.blockKey(low)

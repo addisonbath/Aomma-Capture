@@ -234,12 +234,10 @@ public struct CoverageGrid: Sendable {
 
     /// Score at a point, 0 to 1. A mesh vertex can sit just across a cell
     /// boundary from the depth samples of its surface, so an unseen cell takes
-    /// the best of its six face neighbours, unless `searchingNeighbours` is
-    /// false: one lookup instead of seven, for live colouring.
-    public func score(at p: SIMD3<Float>, searchingNeighbours: Bool = true) -> Float {
+    /// the best of its six face neighbours.
+    public func score(at p: SIMD3<Float>) -> Float {
         let centre = key(p)
         if let cell = cells[centre] { return Self.score(cell) }
-        guard searchingNeighbours else { return 0 }
         var best: Float = 0
         for offset in Self.faceNeighbours {
             if let cell = cells[centre &+ offset] { best = max(best, Self.score(cell)) }
