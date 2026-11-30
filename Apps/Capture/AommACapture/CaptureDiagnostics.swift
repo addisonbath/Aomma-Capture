@@ -27,6 +27,37 @@ struct CaptureDiagnostics: Codable, Sendable {
     /// mesh anchors removed, failures, memory warnings), to find out why a mesh was lost.
     var sessionEvents: [SessionEvent] = []
 
+    /// Mesh-pass load, one sample about every 5 seconds, to see what the coverage
+    /// colouring costs on the device.
+    var meshPerformance: [MeshPerformance] = []
+
+    struct MeshPerformance: Codable, Sendable {
+        /// Seconds since boot, the clock of ARFrame timestamps.
+        var time: TimeInterval
+        /// Seconds the counters below cover.
+        var interval: TimeInterval
+        var meshAnchors: Int
+        /// ARKit's mesh anchor updates, each rebuilding that chunk's geometry.
+        var anchorUpdates: Int
+        /// Chunks recoloured because their coverage changed without an ARKit update.
+        var recolours: Int
+        /// Vertices coloured.
+        var vertices: Int
+        /// Total and longest colouring of one mesh, on a background queue.
+        var colourMilliseconds: Double
+        var maxColourMilliseconds: Double
+        /// Total and longest time per frame putting coloured meshes on screen, on SceneKit's render thread.
+        var applyMilliseconds: Double
+        var maxApplyMilliseconds: Double
+        var renderedFrames: Int
+        /// Depth maps added to the coverage grid, and the time spent adding them.
+        var coverageFrames: Int
+        var coverageMilliseconds: Double
+        var maxCoverageMilliseconds: Double
+        var coverageCells: Int
+        var wellMeasuredFraction: Float
+    }
+
     struct SessionEvent: Codable, Sendable {
         /// Seconds since boot, the clock of ARFrame timestamps.
         var time: TimeInterval

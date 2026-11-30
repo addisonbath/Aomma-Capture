@@ -1,8 +1,11 @@
 # Scan and layer contract
 
-Version: 0.5 (draft)
+Version: 0.6 (draft)
 
-0.5 adds `GET /scans/<scan>/runs` and a chosen run's result, so a review can be of any
+0.6 adds `primvars:aomma:coverage` to iOS `mesh.usda`: how well each face was
+measured by LiDAR depth during the mesh pass.
+
+0.5 added `GET /scans/<scan>/runs` and a chosen run's result, so a review can be of any
 run of a scan, not only the newest.
 
 This is the interface between AommACapture (producer of scans and reviews) and AommA
@@ -88,7 +91,7 @@ Written on every export, before `capture.json` (`ScanFolder.writeManifest` in `C
 
 ```json
 {
-  "contractVersion": "0.5",
+  "contractVersion": "0.6",
   "scanId": "Scan-1760000000",
   "createdAt": "2026-11-16T12:00:00Z",
   "producer": { "app": "AommACapture", "version": "0.1", "build": "1", "device": "iPad8,9", "platform": "iOS" },
@@ -212,7 +215,10 @@ each wall's `transform` and `dimensions` as RoomPlan returned them) and
 (mesh-pass session events: `time` in seconds since boot, `kind`, `detail`,
 `meshAnchors`; kinds include `interrupted`, `interruptionEnded`,
 `trackingState`, `meshAnchorRemoved`, `meshAnchorCountDropped`, `failed` and
-`memoryWarning`). During the mesh pass it is rewritten within a second of a
+`memoryWarning`), and from 0.6 `meshPerformance` (about every 5 seconds of the
+mesh pass: mesh anchor updates, recolours, vertices coloured, colouring time
+off the render thread and time putting meshes on screen on it, rendered frames, depth maps added to coverage and their time, coverage cells
+and the share well measured). During the mesh pass it is rewritten within a second of a
 new event, so it survives the app being killed. Consumers should not depend
 on it.
 
@@ -254,6 +260,18 @@ y up, looking down -z). They show where a person stood and looked.
   was classified also has `int[] primvars:aomma:classification` with
   `interpolation = "uniform"`: one value per face, numbered as below. iOS scans
   get it when the device supports classified meshing; visionOS scans always.
+  From 0.6, iOS scans also have `float[] primvars:aomma:coverage` with
+  `interpolation = "uniform"`: one value per face from 0 (never measured) to
+  1 (well measured), to two decimals. ARKit's mesh has no confidence of its own,
+  so this stands in for one: `CoverageGrid` in `CaptureKit` adds up, in 5 cm
+  cells, the mesh pass's LiDAR depth samples by confidence (high 1, medium 0.25,
+  low 0), range (full to 2 m, none beyond 5 m) and angle to the surface (none
+  beyond about 73 degrees). A face scores 1 once its cell has the equivalent of
+  five good views from at least two directions, and at most 0.6 from one.
+  Depth taken while tracking was settling or the camera moved fast is not
+  counted. Low values mark surfaces ARKit filled in or saw poorly; prefer
+  high-coverage faces for measurement. visionOS scans have no coverage, as
+  visionOS gives no depth.
   `MeshUSDReader` in `CaptureKit` reads this file back.
 
 Surface classes (`SurfaceClass` in `CaptureKit`; each app maps its platform's
@@ -331,7 +349,7 @@ Vision Pro after aligning the result to it. The app writes
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `contractVersion` | string | "0.5" |
+| `contractVersion` | string | "0.6" |
 | `scan` | string | AommA's scan folder name |
 | `runId` | string | the run reviewed |
 | `created` | string | ISO 8601 |
@@ -382,7 +400,7 @@ Reading `edits.usda` as constraints on the next run is planned on the AommA side
 {
   "scan": "Scan-Office-1760000000",
   "runId": "<run folder name>",
-  "contractVersion": "0.5",
+  "contractVersion": "0.6",
   "scene": "scene.usdz",
   "objects": [ { "objectId": "sofa-1", "primPath": "/AommA/Objects/Sofa_01", "label": "sofa" } ]
 }

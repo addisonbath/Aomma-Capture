@@ -75,6 +75,17 @@ struct ContentView: View {
                         Text("Slow down: recording paused")
                             .font(.footnote)
                     }
+                    if let hint = model.depthHint {
+                        Text(hint)
+                            .font(.footnote)
+                    }
+                    HStack {
+                        Text("Well measured: \(Int(model.wellMeasuredFraction * 100))% of what's been seen")
+                            .font(.footnote.monospacedDigit())
+                        Toggle("Confidence tint", isOn: $model.showsConfidenceTint)
+                            .font(.footnote)
+                            .fixedSize()
+                    }
                     if let message = model.shotMessage {
                         Text(message)
                             .font(.footnote)
@@ -131,7 +142,10 @@ struct ContentView: View {
                 }
                 if !model.exportURLs.isEmpty {
                     ShareLink("Share USD", items: model.exportURLs)
-                    Button("Send scan to AommA") { isSendingScan = true }
+                    Button("Send scan to AommA") {
+                        model.stopSessionIfScanComplete()
+                        isSendingScan = true
+                    }
                 }
                 // Before the mesh pass this redoes a bad room pass: adding a room instead would leave
                 // the bad one in rooms.json. After it the scan cannot grow, so this is the only way on.

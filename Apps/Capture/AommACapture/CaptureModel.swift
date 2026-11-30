@@ -58,6 +58,14 @@ final class CaptureModel: NSObject {
     private(set) var isMovingTooFast = false
     /// False while ARKit is still relocalizing into the room pass's coordinate frame.
     private(set) var isTrackingNormal = true
+    /// How usable the latest LiDAR depth map was, for hints while scanning.
+    private(set) var depthQuality: DepthQuality?
+    /// Share of the surfaces seen so far that are well measured.
+    private(set) var wellMeasuredFraction: Float = 0
+    /// Whether the depth confidence tint is drawn over the camera image.
+    var showsConfidenceTint = true {
+        didSet { confidenceOverlay?.isHidden = !showsConfidenceTint }
+    }
     var errorMessage: String?
 
     let arSession: ARSession
@@ -66,6 +74,16 @@ final class CaptureModel: NSObject {
     /// takes over the shared session, after which no more rooms can be scanned.
     private(set) var meshView: ARSCNView?
     private let meshRenderer = MeshRenderer()
+    /// How well each part of the space has been measured, from the mesh pass's depth maps.
+    private let coverage = CoverageTracker()
+    private var confidenceOverlay: ConfidenceOverlay?
+    private var isMeasuringCoverage = false
+    private var lastCoverageTime: TimeInterval = 0
+    /// Coverage timings since the last `meshPerformance` sample.
+    private var coverageFrames = 0
+    private var coverageSeconds: Double = 0
+    private var maxCoverageSeconds: Double = 0
+    private var lastPerformanceSample: TimeInterval?
     private var diagnostics = CaptureDiagnostics()
     /// Session events not yet written to `diagnostics.json`.
     private var hasUnwrittenEvents = false
@@ -86,6 +104,12 @@ final class CaptureModel: NSObject {
     /// Largest estimated motion blur, in pixels of the colour image, allowed in a keyframe.
     /// At 6 the median keyframe of a whole-home scan had 4 pixels of blur, which the splat reproduced.
     private static let maximumBlur: Float = 2
+    /// Largest estimated motion blur at which depth still counts towards coverage.
+    /// LiDAR depth tolerates far more motion than a sharp colour image; at 2
+    /// pixels most depth maps in the first test were skipped.
+    private static let maximumCoverageBlur: Float = 8
+    /// Estimated motion blur at the latest keyframe check, in pixels.
+    private var estimatedBlur: Float = 0
 
     override init() {
         let arSession = ARSession()
@@ -125,10 +149,14 @@ final class CaptureModel: NSObject {
         meshRenderer.onSessionEvent = { [weak self] kind, detail in
             Task { @MainActor in self?.recordSessionEvent(kind, detail) }
         }
+        meshRenderer.coverage = coverage
         let meshView = ARSCNView(frame: .zero)
         meshView.session = arSession
         meshView.delegate = meshRenderer
         self.meshView = meshView
+        let overlay = ConfidenceOverlay(view: meshView)
+        overlay.isHidden = !showsConfidenceTint
+        confidenceOverlay = overlay
 
         diagnostics.switchSamples = []
         recordSwitchSample()
@@ -157,6 +185,7 @@ final class CaptureModel: NSObject {
         keyframeTask = Task {
             while !Task.isCancelled {
                 recordKeyframeIfNeeded()
+                measureCoverageIfDue()
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
@@ -209,6 +238,7 @@ final class CaptureModel: NSObject {
         }
         previousPose = (frame.timestamp, transform)
         let blur = Self.estimatedBlur(from: previous, to: (frame.timestamp, transform), camera: frame.camera)
+        estimatedBlur = blur
         isMovingTooFast = blur > Self.maximumBlur
         guard !isMovingTooFast, stableTrackingChecks > 20, pendingFrameCount < 4 else { return }
 
@@ -230,6 +260,50 @@ final class CaptureModel: NSObject {
             }
             pendingFrameCount -= 1
         }
+    }
+
+    /// About ten times a second, adds the latest depth map to the coverage grid
+    /// and shows its confidence tint. Depth only counts once tracking has settled
+    /// and while blur is under `maximumCoverageBlur`; the tint and hints show regardless.
+    private func measureCoverageIfDue() {
+        guard !isMeasuringCoverage, let frame = arSession.currentFrame, frame.timestamp - lastCoverageTime >= 0.1,
+              let observation = DepthObservation(frame)
+        else { return }
+        lastCoverageTime = frame.timestamp
+        var isTrackingSettled = false
+        if case .normal = frame.camera.trackingState { isTrackingSettled = stableTrackingChecks > 20 }
+        let counts = isTrackingSettled && estimatedBlur <= Self.maximumCoverageBlur
+        isMeasuringCoverage = true
+        let coverage = coverage
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                let start = ContinuousClock.now
+                let quality = counts ? coverage.add(observation) : CoverageGrid.quality(of: observation)
+                let elapsed = ContinuousClock.now - start
+                let fraction = coverage.read { $0.wellMeasuredFraction }
+                return (quality, fraction, Double(elapsed.components.attoseconds) / 1e18 + Double(elapsed.components.seconds), observation.confidenceTint())
+            }.value
+            isMeasuringCoverage = false
+            depthQuality = result.0
+            wellMeasuredFraction = result.1
+            if counts {
+                coverageFrames += 1
+                coverageSeconds += result.2
+                maxCoverageSeconds = max(maxCoverageSeconds, result.2)
+            }
+            if showsConfidenceTint, phase == .scanningMesh {
+                confidenceOverlay?.show(result.3, for: frame)
+            }
+        }
+    }
+
+    /// A hint when the depth in view is poor, or nil when it is fine.
+    var depthHint: String? {
+        guard phase == .scanningMesh, let quality = depthQuality, quality.validSamples > 0 else { return nil }
+        if quality.medianDepth > 3 { return "Too far: move within 3 m of what you are scanning" }
+        if quality.medianDepth < 0.4 { return "Too close: step back a little" }
+        if quality.highConfidenceFraction < 0.5 { return "Low depth confidence: dark, shiny or glass surfaces, or dim light" }
+        return nil
     }
 
     /// Turns stored images upright from gravity, falling back to the interface
@@ -298,6 +372,14 @@ final class CaptureModel: NSObject {
         }
     }
 
+    /// Stops the camera and LiDAR once the scan can no longer grow, that is after
+    /// the mesh pass, as when it is sent to AommA. After the room pass alone the
+    /// session keeps running: more rooms and the mesh pass need its coordinate frame.
+    func stopSessionIfScanComplete() {
+        guard phase == .review, meshView != nil else { return }
+        arSession.pause()
+    }
+
     /// The typed square size, if it reads as a positive number (a comma is taken as a decimal point).
     var measuredSquareMillimetres: Double? {
         let text = measuredSquareText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
@@ -348,8 +430,22 @@ final class CaptureModel: NSObject {
     func finishMeshPass() async {
         keyframeTask?.cancel()
         let anchors = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
-        meshChunks = anchors.map(MeshChunk.init)
+        confidenceOverlay?.isHidden = true
         phase = .processing
+        let chunks = anchors.map(MeshChunk.init)
+        // Each face's coverage goes into mesh.usda, so AommA can tell measured
+        // surfaces from guessed ones. Off the main actor: a whole home has
+        // hundreds of thousands of faces.
+        let coverage = coverage
+        meshChunks = await Task.detached(priority: .userInitiated) {
+            coverage.read { grid in
+                chunks.map { chunk in
+                    var chunk = chunk
+                    chunk.coverage = grid.faceScores(for: chunk)
+                    return chunk
+                }
+            }
+        }.value
         // Let in-flight keyframes and shots finish so the indexes list them.
         while pendingFrameCount > 0 || isTakingShot {
             try? await Task.sleep(for: .milliseconds(50))
@@ -446,6 +542,7 @@ final class CaptureModel: NSObject {
             recordSessionEvent("meshAnchorCountDropped", "\(meshAnchorCount) -> \(count)")
         }
         meshAnchorCount = count
+        recordPerformanceSampleIfDue(at: frame.timestamp)
         if hasUnwrittenEvents {
             _ = try? writeDiagnostics()
         }
@@ -454,6 +551,43 @@ final class CaptureModel: NSObject {
         } else {
             isTrackingNormal = false
         }
+    }
+
+    /// Every 5 seconds of the mesh pass, adds the renderer's and the coverage
+    /// grid's load to the diagnostics.
+    private func recordPerformanceSampleIfDue(at time: TimeInterval) {
+        guard phase == .scanningMesh else { return }
+        guard let last = lastPerformanceSample else {
+            lastPerformanceSample = time
+            _ = meshRenderer.takeStats()
+            return
+        }
+        guard time - last >= 5 else { return }
+        lastPerformanceSample = time
+        let stats = meshRenderer.takeStats()
+        let cells = coverage.read { $0.cellCount }
+        diagnostics.meshPerformance.append(.init(
+            time: time,
+            interval: time - last,
+            meshAnchors: meshAnchorCount,
+            anchorUpdates: stats.anchorUpdates,
+            recolours: stats.recolours,
+            vertices: stats.vertices,
+            colourMilliseconds: stats.colourSeconds * 1000,
+            maxColourMilliseconds: stats.maxColourSeconds * 1000,
+            applyMilliseconds: stats.applySeconds * 1000,
+            maxApplyMilliseconds: stats.maxApplySeconds * 1000,
+            renderedFrames: stats.renderedFrames,
+            coverageFrames: coverageFrames,
+            coverageMilliseconds: coverageSeconds * 1000,
+            maxCoverageMilliseconds: maxCoverageSeconds * 1000,
+            coverageCells: cells,
+            wellMeasuredFraction: wellMeasuredFraction
+        ))
+        coverageFrames = 0
+        coverageSeconds = 0
+        maxCoverageSeconds = 0
+        hasUnwrittenEvents = true
     }
 
     private func process(_ data: CapturedRoomData) async {

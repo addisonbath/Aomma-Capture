@@ -9,11 +9,14 @@ public struct MeshChunk: Sendable, Equatable {
     public var indices: [UInt32]
     /// One `SurfaceClass` raw value per triangle, or nil if the mesh is not classified.
     public var classifications: [UInt8]?
+    /// One `CoverageGrid` score (0 unseen to 1 well measured) per triangle, or nil if not measured.
+    public var coverage: [Float]?
 
-    public init(points: [SIMD3<Float>], indices: [UInt32], classifications: [UInt8]? = nil) {
+    public init(points: [SIMD3<Float>], indices: [UInt32], classifications: [UInt8]? = nil, coverage: [Float]? = nil) {
         self.points = points
         self.indices = indices
         self.classifications = classifications
+        self.coverage = coverage
     }
 
     public var triangleCount: Int { indices.count / 3 }
@@ -57,13 +60,23 @@ public enum MeshUSDWriter {
 
                 """
             }
+            var coverage = ""
+            if let scores = chunk.coverage {
+                // One value per face, 0 unseen to 1 well measured, to two decimals.
+                coverage = """
+                        float[] primvars:aomma:coverage = [\(scores.map { String(($0 * 100).rounded() / 100) }.joined(separator: ", "))] (
+                            interpolation = "uniform"
+                        )
+
+                """
+            }
             try file.write(contentsOf: Data("""
                 def Mesh "Chunk_\(index)"
                 {
                     int[] faceVertexCounts = [\(counts)]
                     int[] faceVertexIndices = [\(indices)]
                     point3f[] points = [\(points)]
-            \(classification)        uniform token subdivisionScheme = "none"
+            \(classification)\(coverage)        uniform token subdivisionScheme = "none"
                 }
 
             """.utf8))
@@ -74,7 +87,7 @@ public enum MeshUSDWriter {
 }
 
 /// Reads the `mesh.usda` that `MeshUSDWriter` writes, and nothing more general:
-/// each `def Mesh` block's triangle indices, points and optional classification.
+/// each `def Mesh` block's triangle indices, points, and optional classification and coverage.
 public enum MeshUSDReader {
     public enum Failure: LocalizedError {
         case malformed(String)
@@ -116,10 +129,14 @@ public enum MeshUSDReader {
                 if let classList = find("primvars:aomma:classification = [", in: base, from: start, to: next) {
                     classifications = integers(in: base, from: classList + 33).map { UInt8(clamping: $0) }
                 }
+                var coverage: [Float]?
+                if let coverageList = find("primvars:aomma:coverage = [", in: base, from: start, to: next) {
+                    coverage = floats(in: base, from: coverageList + 27)
+                }
                 if let maximum = indices.max(), maximum >= points.count {
                     throw Failure.malformed("an index is past the last point")
                 }
-                chunks.append(MeshChunk(points: points, indices: indices, classifications: classifications))
+                chunks.append(MeshChunk(points: points, indices: indices, classifications: classifications, coverage: coverage))
                 position = next
             }
             return chunks

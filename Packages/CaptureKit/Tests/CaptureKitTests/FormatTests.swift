@@ -88,6 +88,18 @@ struct MeshUSDTests {
         let read = try MeshUSDReader.read(url)
         #expect(read == chunks)
     }
+
+    @Test func roundTripsCoverage() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "mesh-\(UUID()).usda")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var chunk = Self.chunk
+        chunk.classifications = [SurfaceClass.wall.rawValue]
+        chunk.coverage = [0.25]
+        try MeshUSDWriter.write([chunk], to: url)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains("float[] primvars:aomma:coverage = [0.25] ("))
+        #expect(try MeshUSDReader.read(url) == [chunk])
+    }
 }
 
 struct EditsTests {
