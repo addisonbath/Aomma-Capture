@@ -165,7 +165,7 @@ room-shell and furniture stages, and iOS scans do not record it today.
 Build without signing:
 
 ```sh
-xcodebuild -project Apps/CaptureVision/AommACaptureVision.xcodeproj -scheme AommACaptureVision \
+xcodebuild -project Apps/AommACapture.xcodeproj -scheme AommACaptureVision \
   -destination 'generic/platform=visionOS' CODE_SIGNING_ALLOWED=NO build
 ```
 

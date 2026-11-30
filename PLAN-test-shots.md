@@ -147,7 +147,7 @@ There is no test target. Add a unit test target if that is cheap; otherwise test
 the pure functions from a debug-only self-check. Build with:
 
 ```sh
-xcodebuild -project Apps/Capture/AommACapture.xcodeproj -scheme AommACapture -destination 'generic/platform=iOS' build
+xcodebuild -project Apps/AommACapture.xcodeproj -scheme AommACapture -destination 'generic/platform=iOS' build
 ```
 
 Everything else needs the device. Write a checklist for the user to run:

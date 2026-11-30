@@ -63,14 +63,14 @@ Plan and status in `PLAN-visionos.md`. Built, never yet run on a device. visionO
 Build the capture app without signing (RoomPlan needs a LiDAR device, so it cannot run in the simulator):
 
 ```sh
-xcodebuild -project Apps/Capture/AommACapture.xcodeproj -scheme AommACapture \
+xcodebuild -project Apps/AommACapture.xcodeproj -scheme AommACapture \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
 Build the visionOS app without signing:
 
 ```sh
-xcodebuild -project Apps/CaptureVision/AommACaptureVision.xcodeproj -scheme AommACaptureVision \
+xcodebuild -project Apps/AommACapture.xcodeproj -scheme AommACaptureVision \
   -destination 'generic/platform=visionOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
@@ -80,7 +80,7 @@ Test the shared package on the Mac (image rotation, USD write and read, edits, m
 cd Packages/CaptureKit && swift test
 ```
 
-Both Xcode projects use file-system-synchronized groups: files added under `Apps/Capture/AommACapture/` or `Apps/CaptureVision/AommACaptureVision/` are picked up without editing `project.pbxproj`. Both reference `Packages/CaptureKit` as a local package. The apps have no test targets and there is no lint setup; tests live in the package.
+Both apps are targets of one Xcode project, `Apps/AommACapture.xcodeproj`, each with its own shared scheme, `Info.plist` and source folder. It uses file-system-synchronized groups: files added under `Apps/Capture/AommACapture/` or `Apps/CaptureVision/AommACaptureVision/` are picked up by their target without editing `project.pbxproj`. It references `Packages/CaptureKit` as a local package. The apps have no test targets and there is no lint setup; tests live in the package.
 
 ## Decisions made
 

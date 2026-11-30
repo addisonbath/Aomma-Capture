@@ -17,7 +17,7 @@
                BlueprintIdentifier = "B10000000000000000000006"
                BuildableName = "AommACaptureVision.app"
                BlueprintName = "AommACaptureVision"
-               ReferencedContainer = "container:AommACaptureVision.xcodeproj">
+               ReferencedContainer = "container:AommACapture.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -45,7 +45,7 @@
             BlueprintIdentifier = "B10000000000000000000006"
             BuildableName = "AommACaptureVision.app"
             BlueprintName = "AommACaptureVision"
-            ReferencedContainer = "container:AommACaptureVision.xcodeproj">
+            ReferencedContainer = "container:AommACapture.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -62,7 +62,7 @@
             BlueprintIdentifier = "B10000000000000000000006"
             BuildableName = "AommACaptureVision.app"
             BlueprintName = "AommACaptureVision"
-            ReferencedContainer = "container:AommACaptureVision.xcodeproj">
+            ReferencedContainer = "container:AommACapture.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>
