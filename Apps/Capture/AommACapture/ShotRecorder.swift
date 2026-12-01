@@ -23,13 +23,18 @@ struct RecordedShot: Encodable, Sendable {
     /// Timestamp of the frame the depth and confidence came from.
     var depthTimestamp: TimeInterval
     /// That frame's camera-to-world transform, column-major, turned like the image.
+    /// Corrected with `transform` when the session ends.
     var depthTransform: [Float]
+    /// `depthTransform` as it was when the shot was taken.
+    var captureDepthTransform: [Float]
     var rotation: ImageRotation
     var trackingState: String
     var worldMappingStatus: String
+    /// The anchor placed at the shot's camera pose; not written.
+    var anchor: PoseAnchor?
 
     private enum CodingKeys: String, CodingKey {
-        case label, role, highResolution, depthTimestamp, depthTransform, rotation, trackingState, worldMappingStatus
+        case label, role, highResolution, depthTimestamp, depthTransform, captureDepthTransform, rotation, trackingState, worldMappingStatus
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -40,6 +45,7 @@ struct RecordedShot: Encodable, Sendable {
         try container.encode(highResolution, forKey: .highResolution)
         try container.encode(depthTimestamp, forKey: .depthTimestamp)
         try container.encode(depthTransform, forKey: .depthTransform)
+        try container.encode(captureDepthTransform, forKey: .captureDepthTransform)
         try container.encode(rotation, forKey: .rotation)
         try container.encode(trackingState, forKey: .trackingState)
         try container.encode(worldMappingStatus, forKey: .worldMappingStatus)
@@ -50,6 +56,8 @@ struct RecordedShot: Encodable, Sendable {
 /// a photo, with pose, intrinsics and LiDAR depth in the scan's world frame,
 /// as ground truth for AommA. Files are laid out as for keyframes, and the
 /// index `shots.json` is rewritten after every shot so a crash loses nothing.
+/// Until the session ends the poses are those at capture time; then
+/// `applyFinalPoses` moves them into ARKit's final world map.
 actor ShotRecorder {
     private let folder: URL
     private let context = CIContext()
@@ -70,21 +78,53 @@ actor ShotRecorder {
         depthTimestamp: TimeInterval,
         depthTransform: simd_float4x4,
         trackingState: String,
-        worldMappingStatus: String
-    ) throws {
+        worldMappingStatus: String,
+        anchor: PoseAnchor?
+    ) throws -> String {
         let name = String(format: "%03d", shots.count)
-        let frame = try FrameRecorder.write(snapshot, name: name, to: folder, context: context)
+        var frame = try FrameRecorder.write(snapshot, name: name, to: folder, context: context)
+        let depthPose = flatten(snapshot.rotation.transform(depthTransform))
+        frame.poseAnchor = anchor == nil ? nil : name
         shots.append(RecordedShot(
             frame: frame,
             label: label,
             role: role,
             highResolution: highResolution,
             depthTimestamp: depthTimestamp,
-            depthTransform: flatten(snapshot.rotation.transform(depthTransform)),
+            depthTransform: depthPose,
+            captureDepthTransform: depthPose,
             rotation: snapshot.rotation,
             trackingState: trackingState,
-            worldMappingStatus: worldMappingStatus
+            worldMappingStatus: worldMappingStatus,
+            anchor: anchor
         ))
+        try writeIndex()
+        return name
+    }
+
+    /// Moves every shot's poses (image and depth frame) into ARKit's final
+    /// world map, from its own anchor in `anchors` (the pose anchors in the
+    /// session's last frame, by identifier), and rewrites `shots.json`. A shot
+    /// whose anchor is gone keeps its capture-time poses.
+    func applyFinalPoses(_ anchors: [UUID: simd_float4x4], note: String?) throws -> PoseCorrectionSummary {
+        var summary = PoseCorrectionSummary()
+        for index in shots.indices {
+            let shot = shots[index]
+            let correction = shot.anchor.flatMap { anchor in
+                anchors[anchor.identifier].map { AnchorCorrection(placed: anchor.placed, now: $0) }
+            }
+            summary.add(shots[index].frame.applyCorrection(correction, anchor: shot.frame.name, note: note))
+            if let correction, let depthPose = matrix(fromFlat: shot.captureDepthTransform) {
+                shots[index].depthTransform = flatten(correction.apply(depthPose))
+            } else {
+                shots[index].depthTransform = shot.captureDepthTransform
+            }
+        }
+        try writeIndex()
+        return summary
+    }
+
+    private func writeIndex() throws {
         try JSONEncoder().encode(shots).write(to: folder.appending(path: "shots.json"))
     }
 }

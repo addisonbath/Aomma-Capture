@@ -1,8 +1,13 @@
 # Scan and layer contract
 
-Version: 0.6 (draft)
+Version: 0.7 (draft)
 
-0.6 adds `primvars:aomma:coverage` to iOS `mesh.usda`: how well each face was
+0.7 puts keyframe and shot poses in ARKit's final world map: `transform` (and
+a shot's `depthTransform`) are corrected when the session ends, by an anchor
+placed when the frame was taken, and new fields keep the capture-time pose and
+say how far it moved. Names, frame and units are unchanged.
+
+0.6 added `primvars:aomma:coverage` to iOS `mesh.usda`: how well each face was
 measured by LiDAR depth during the mesh pass.
 
 0.5 added `GET /scans/<scan>/runs` and a chosen run's result, so a review can be of any
@@ -91,7 +96,7 @@ Written on every export, before `capture.json` (`ScanFolder.writeManifest` in `C
 
 ```json
 {
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "scanId": "Scan-1760000000",
   "createdAt": "2026-11-16T12:00:00Z",
   "producer": { "app": "AommACapture", "version": "0.1", "build": "1", "device": "iPad8,9", "platform": "iOS" },
@@ -165,6 +170,27 @@ A JSON array, one object per keyframe (`RecordedFrame` in `FrameRecorder.swift`)
 | `estimatedBlur` | number | estimated motion blur in colour-image pixels |
 | `imageSize` | [w, h] | colour image size |
 | `depthSize` | [w, h] | depth and confidence size; empty array if no depth |
+| `captureTransform` | 16 floats | from 0.7: `transform` as it was when the frame was taken |
+| `poseSource` | string | from 0.7: "anchor" (`transform` is the final, anchor-corrected pose) or "capture" (it is `captureTransform`) |
+| `poseCorrection` | object | from 0.7, when `poseSource` is "anchor": `translationCm` and `rotationDegrees`, how far the pose moved from `captureTransform` |
+| `poseAnchor` | string | from 0.7, when `poseSource` is "anchor": `name` of the keyframe or shot whose anchor gave the correction |
+| `poseNote` | string | from 0.7, optional: why the pose is not, or may not be, final: "notCorrected" (the session did not finish), "anchorMissing", or "tracking: <state>" (the session ended without normal tracking; the pose is still corrected) |
+
+Poses are in ARKit's final world map (from 0.7). ARKit refines its map as the
+scan goes on and can shift it by several centimetres partway through (scan
+Living3: about 5 cm between two shots 4 seconds apart, with normal tracking
+throughout), so a pose recorded at capture time can disagree with poses
+recorded after the shift, and with the mesh. The app places an `ARAnchor` at
+the camera's pose when it takes a shot, and at a keyframe at least 0.5 m or
+2 s from the last keyframe that got one. ARKit keeps anchors in step with its
+map. When the mesh pass ends, before export, each anchor's change since it was
+placed (a world-side transform, `now * placed⁻¹`) is applied to its pose; a
+keyframe without an anchor takes the change of the anchored keyframe nearest in
+time. The change multiplies from the left, so it commutes with the image
+rotation. Until then the file holds the capture-time poses with `poseSource`
+"capture" and `poseNote` "notCorrected", which is what a scan keeps if the app
+stops before the mesh pass ends. A scan made before 0.7 has none of these
+fields: read it as `poseSource` "capture".
 
 Camera axes: x right, y up, looking down -z, relative to the stored (upright)
 image. Image, depth, confidence, intrinsics and pose are rotated together, so
@@ -188,7 +214,8 @@ every field of `frames.json`, with the same conventions, plus:
 | `role` | string | "input" (where a person would take a photo; given to a run) or "reference" (other positions; only for judging) |
 | `highResolution` | bool | whether `captureHighResolutionFrame` gave the image; if false it is the video frame |
 | `depthTimestamp` | number | timestamp of the frame the depth and confidence came from |
-| `depthTransform` | 16 floats | that frame's camera-to-world transform, turned like the image |
+| `depthTransform` | 16 floats | that frame's camera-to-world transform, turned like the image; from 0.7 corrected with `transform` by the same anchor |
+| `captureDepthTransform` | 16 floats | from 0.7: `depthTransform` as it was when the shot was taken |
 | `rotation` | string | rotation applied: "none", "clockwise", "half", "counterclockwise" |
 | `trackingState` | string | ARKit tracking state when taken |
 | `worldMappingStatus` | string | "notAvailable", "limited", "extending" or "mapped" |
@@ -214,8 +241,12 @@ each wall's `transform` and `dimensions` as RoomPlan returned them) and
 `switchSamples` (camera poses across the pass change), and `sessionEvents`
 (mesh-pass session events: `time` in seconds since boot, `kind`, `detail`,
 `meshAnchors`; kinds include `interrupted`, `interruptionEnded`,
-`trackingState`, `meshAnchorRemoved`, `meshAnchorCountDropped`, `failed` and
-`memoryWarning`), and from 0.6 `meshPerformance` (about every 5 seconds of the
+`trackingState`, `meshAnchorRemoved`, `meshAnchorCountDropped`, `failed`,
+`memoryWarning` and, from 0.7, `poseAnchorsMoved`: ARKit moved pose anchors by
+at least 2 mm or 0.1 degrees since the last check, about once a second, with
+the largest move and the shots moved), from 0.7 `finalPoses` (the last frame's
+`trackingState`, `poseAnchors` in it, and for `keyframes` and `shots`: `total`,
+`anchored`, `maxTranslationCm`, `maxRotationDegrees`), and from 0.6 `meshPerformance` (about every 5 seconds of the
 mesh pass: mesh anchor updates, recolours, vertices coloured, colouring time
 off the render thread and time putting meshes on screen on it, rendered frames, depth maps added to coverage and their time, coverage cells
 and the share well measured). During the mesh pass it is rewritten within a second of a
@@ -349,7 +380,7 @@ Vision Pro after aligning the result to it. The app writes
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `contractVersion` | string | "0.6" |
+| `contractVersion` | string | "0.7" |
 | `scan` | string | AommA's scan folder name |
 | `runId` | string | the run reviewed |
 | `created` | string | ISO 8601 |
@@ -400,7 +431,7 @@ Reading `edits.usda` as constraints on the next run is planned on the AommA side
 {
   "scan": "Scan-Office-1760000000",
   "runId": "<run folder name>",
-  "contractVersion": "0.6",
+  "contractVersion": "0.7",
   "scene": "scene.usdz",
   "objects": [ { "objectId": "sofa-1", "primPath": "/AommA/Objects/Sofa_01", "label": "sofa" } ]
 }

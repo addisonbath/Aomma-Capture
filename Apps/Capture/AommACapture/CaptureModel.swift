@@ -105,6 +105,16 @@ final class CaptureModel: NSObject {
     private static let maximumCoverageBlur: Float = 8
     /// Estimated motion blur at the latest keyframe check, in pixels.
     private var estimatedBlur: Float = 0
+    /// Time and camera position of the last keyframe given an anchor.
+    private var lastAnchoredKeyframe: (time: TimeInterval, position: SIMD3<Float>)?
+    /// A keyframe gets an anchor when it is this far (metres) or this long
+    /// (seconds) from the last one that did. Every shot gets one.
+    private static let keyframeAnchorSpacing: Float = 0.5
+    private static let keyframeAnchorInterval: TimeInterval = 2
+    /// Shot names by their anchor, for the diagnostics.
+    private var shotAnchorNames: [UUID: String] = [:]
+    /// Each pose anchor's transform at the last check, to log when ARKit moves them.
+    private var poseAnchorTransforms: [UUID: simd_float4x4] = [:]
 
     override init() {
         let arSession = ARSession()
@@ -241,17 +251,68 @@ final class CaptureModel: NSObject {
         }
         lastKeyframeTransform = transform
 
+        var anchor: PoseAnchor?
+        if lastAnchoredKeyframe.map({ last in
+            frame.timestamp - last.time >= Self.keyframeAnchorInterval
+                || simd_distance(transform.position, last.position) >= Self.keyframeAnchorSpacing
+        }) ?? true {
+            anchor = addPoseAnchor(at: transform)
+            lastAnchoredKeyframe = (frame.timestamp, transform.position)
+        }
+
         let snapshot = FrameSnapshot(frame, estimatedBlur: blur, rotation: rotation(for: transform))
         pendingFrameCount += 1
         Task {
             do {
-                try await frameRecorder.write(snapshot)
+                try await frameRecorder.write(snapshot, anchor: anchor)
                 recordedFrameCount += 1
             } catch {
                 errorMessage = error.localizedDescription
             }
             pendingFrameCount -= 1
         }
+    }
+
+    /// Adds an anchor at a camera pose. ARKit keeps anchors in step with its
+    /// world map as it refines it, so when the session ends the anchor tells
+    /// where that pose is in the final map.
+    private func addPoseAnchor(at transform: simd_float4x4) -> PoseAnchor {
+        let anchor = ARAnchor(name: PoseAnchor.name, transform: transform)
+        arSession.add(anchor: anchor)
+        poseAnchorTransforms[anchor.identifier] = transform
+        return PoseAnchor(identifier: anchor.identifier, placed: transform)
+    }
+
+    /// The pose anchors in a frame, by identifier.
+    private static func poseAnchors(in frame: ARFrame) -> [UUID: simd_float4x4] {
+        var anchors: [UUID: simd_float4x4] = [:]
+        for anchor in frame.anchors where anchor.name == PoseAnchor.name {
+            anchors[anchor.identifier] = anchor.transform
+        }
+        return anchors
+    }
+
+    /// Logs a session event when ARKit has moved pose anchors since the last
+    /// check (a world-map correction), with the largest move and the shots moved.
+    private func recordPoseAnchorMoves(in frame: ARFrame) {
+        let anchors = Self.poseAnchors(in: frame)
+        var moved = 0
+        var largest = PoseCorrection(translationCm: 0, rotationDegrees: 0)
+        var shots: [String] = []
+        for (identifier, now) in anchors {
+            guard let before = poseAnchorTransforms[identifier] else { continue }
+            let movement = AnchorCorrection(placed: before, now: now).movement(of: before)
+            guard movement.translationCm >= 0.2 || movement.rotationDegrees >= 0.1 else { continue }
+            poseAnchorTransforms[identifier] = now
+            moved += 1
+            largest.translationCm = max(largest.translationCm, movement.translationCm)
+            largest.rotationDegrees = max(largest.rotationDegrees, movement.rotationDegrees)
+            if let shot = shotAnchorNames[identifier] { shots.append(shot) }
+        }
+        guard moved > 0 else { return }
+        var detail = String(format: "%d of %d moved, largest %.1f cm, %.2f degrees", moved, anchors.count, largest.translationCm, largest.rotationDegrees)
+        if !shots.isEmpty { detail += "; shots " + shots.sorted().joined(separator: ",") }
+        recordSessionEvent("poseAnchorsMoved", detail)
     }
 
     /// About ten times a second, adds the latest depth map to the coverage grid.
@@ -332,10 +393,11 @@ final class CaptureModel: NSObject {
             blur = Self.estimatedBlur(from: previousPose, to: (frame.timestamp, frame.camera.transform), camera: frame.camera)
         }
         let snapshot = FrameSnapshot(frame, depthFrame: depthFrame, estimatedBlur: blur, rotation: rotation(for: frame.camera.transform))
+        let anchor = addPoseAnchor(at: frame.camera.transform)
         let trackingState = String(describing: frame.camera.trackingState)
         let worldMappingStatus = Self.name(of: frame.worldMappingStatus)
         do {
-            try await shotRecorder.write(
+            let name = try await shotRecorder.write(
                 snapshot,
                 label: shotLabel,
                 role: shotRole,
@@ -343,8 +405,10 @@ final class CaptureModel: NSObject {
                 depthTimestamp: depthFrame.timestamp,
                 depthTransform: depthFrame.camera.transform,
                 trackingState: trackingState,
-                worldMappingStatus: worldMappingStatus
+                worldMappingStatus: worldMappingStatus,
+                anchor: anchor
             )
+            shotAnchorNames[anchor.identifier] = name
             shotCount = await shotRecorder.count
             switch shotRole {
             case .input: inputShotCount += 1
@@ -438,12 +502,35 @@ final class CaptureModel: NSObject {
         while pendingFrameCount > 0 || isTakingShot {
             try? await Task.sleep(for: .milliseconds(50))
         }
+        await applyFinalPoses()
         do {
             try await frameRecorder?.writeIndex()
         } catch {
             errorMessage = error.localizedDescription
         }
         await export()
+    }
+
+    /// Moves keyframe and shot poses into ARKit's final world map, from the
+    /// anchors placed when they were taken. The session is still running here.
+    /// Without a frame every pose keeps its capture-time value.
+    private func applyFinalPoses() async {
+        let frame = arSession.currentFrame
+        let anchors = frame.map(Self.poseAnchors) ?? [:]
+        var note: String?
+        var trackingState = "noFrame"
+        if let frame {
+            trackingState = String(describing: frame.camera.trackingState)
+            if case .normal = frame.camera.trackingState {} else { note = "tracking: \(trackingState)" }
+        }
+        var summary = CaptureDiagnostics.FinalPoses(trackingState: trackingState, poseAnchors: anchors.count)
+        summary.keyframes = await frameRecorder?.applyFinalPoses(anchors, note: note) ?? .init()
+        do {
+            summary.shots = try await shotRecorder?.applyFinalPoses(anchors, note: note) ?? .init()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        diagnostics.finalPoses = summary
     }
 
     /// Writes each captured detail level to its own file in the scan folder.
@@ -530,6 +617,7 @@ final class CaptureModel: NSObject {
             recordSessionEvent("meshAnchorCountDropped", "\(meshAnchorCount) -> \(count)")
         }
         meshAnchorCount = count
+        if phase == .scanningMesh { recordPoseAnchorMoves(in: frame) }
         recordPerformanceSampleIfDue(at: frame.timestamp)
         if hasUnwrittenEvents {
             _ = try? writeDiagnostics()
@@ -558,6 +646,7 @@ final class CaptureModel: NSObject {
             time: time,
             interval: time - last,
             meshAnchors: meshAnchorCount,
+            poseAnchors: poseAnchorTransforms.count,
             anchorUpdates: stats.anchorUpdates,
             recolours: stats.recolours,
             vertices: stats.vertices,

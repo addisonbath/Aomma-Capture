@@ -23,6 +23,71 @@ struct RecordedFrame: Codable, Sendable {
     var imageSize: [Int]
     /// Width and height of the depth and confidence maps; empty if there is no depth.
     var depthSize: [Int]
+    /// `transform` as it was when the frame was taken. `transform` is replaced
+    /// by the pose in ARKit's final world map when the session ends.
+    var captureTransform: [Float]?
+    /// Whether `transform` is the anchor-corrected final pose or the capture-time one.
+    var poseSource: PoseSource?
+    /// How far `transform` moved from `captureTransform`; absent if it was not corrected.
+    var poseCorrection: PoseCorrection?
+    /// Name of the keyframe or shot whose anchor gave the correction.
+    var poseAnchor: String?
+    /// Why the pose is not, or may not be, ARKit's final one: "notCorrected"
+    /// (the session did not finish), "anchorMissing", or "tracking: <state>"
+    /// (the session ended without normal tracking).
+    var poseNote: String?
+}
+
+/// An anchor placed at a keyframe's or shot's camera pose, so its pose can be
+/// corrected to ARKit's final world map when the session ends.
+struct PoseAnchor: Sendable {
+    /// Every pose anchor carries this name, telling it from ARKit's own anchors.
+    static let name = "aommaPose"
+
+    var identifier: UUID
+    /// The anchor's transform when it was placed: the raw (unrotated) camera pose.
+    var placed: simd_float4x4
+}
+
+/// What finishing a recorder's poses did, for `diagnostics.json`.
+struct PoseCorrectionSummary: Codable, Sendable {
+    var total = 0
+    /// Poses corrected from an anchor.
+    var anchored = 0
+    var maxTranslationCm: Float = 0
+    var maxRotationDegrees: Float = 0
+
+    mutating func add(_ correction: PoseCorrection?) {
+        total += 1
+        guard let correction else { return }
+        anchored += 1
+        maxTranslationCm = max(maxTranslationCm, correction.translationCm)
+        maxRotationDegrees = max(maxRotationDegrees, correction.rotationDegrees)
+    }
+}
+
+extension RecordedFrame {
+    /// Replaces the pose with the final one, keeping the capture-time pose.
+    /// Returns the correction, or nil if there is none (the pose is unchanged).
+    @discardableResult
+    mutating func applyCorrection(_ correction: AnchorCorrection?, anchor: String?, note: String?) -> PoseCorrection? {
+        let captured = captureTransform ?? transform
+        captureTransform = captured
+        guard let correction, let pose = matrix(fromFlat: captured) else {
+            transform = captured
+            poseSource = .capture
+            poseCorrection = nil
+            poseAnchor = nil
+            poseNote = "anchorMissing"
+            return nil
+        }
+        transform = flatten(correction.apply(pose))
+        poseSource = .anchor
+        poseCorrection = correction.movement(of: pose)
+        poseAnchor = anchor
+        poseNote = note
+        return poseCorrection
+    }
 }
 
 /// The parts of an `ARFrame` to record, taken out so the frame itself is not retained.
@@ -65,14 +130,40 @@ actor FrameRecorder {
     private let folder: URL
     private let context = CIContext()
     private var frames: [RecordedFrame] = []
+    /// Keyframes that carry an anchor, by index into `frames`, in capture order.
+    private var anchored: [(frame: Int, anchor: PoseAnchor)] = []
 
     init(folder: URL) throws {
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    func write(_ snapshot: FrameSnapshot) throws {
-        frames.append(try Self.write(snapshot, name: String(format: "%06d", frames.count), to: folder, context: context))
+    /// Writes a keyframe. Only some keyframes carry an `anchor`; the others
+    /// are corrected by the nearest one in time.
+    func write(_ snapshot: FrameSnapshot, anchor: PoseAnchor? = nil) throws {
+        let frame = try Self.write(snapshot, name: String(format: "%06d", frames.count), to: folder, context: context)
+        if let anchor { anchored.append((frames.count, anchor)) }
+        frames.append(frame)
+    }
+
+    /// Moves every keyframe's pose into ARKit's final world map, from `anchors`
+    /// (the pose anchors in the session's last frame, by identifier). Each
+    /// keyframe takes the correction of the anchored keyframe nearest in time
+    /// whose anchor is still there. Call `writeIndex` afterwards.
+    func applyFinalPoses(_ anchors: [UUID: simd_float4x4], note: String?) -> PoseCorrectionSummary {
+        var sources: [(time: TimeInterval, name: String, correction: AnchorCorrection)] = []
+        for (index, anchor) in anchored {
+            guard let now = anchors[anchor.identifier] else { continue }
+            sources.append((frames[index].timestamp, frames[index].name, AnchorCorrection(placed: anchor.placed, now: now)))
+        }
+        sources.sort { $0.time < $1.time }
+        let times = sources.map(\.time)
+        var summary = PoseCorrectionSummary()
+        for index in frames.indices {
+            let source = AnchorCorrection.nearestIndex(to: frames[index].timestamp, in: times).map { sources[$0] }
+            summary.add(frames[index].applyCorrection(source?.correction, anchor: source?.name, note: note))
+        }
+        return summary
     }
 
     /// Writes the index of all frames recorded so far.
@@ -114,7 +205,10 @@ actor FrameRecorder {
             exposureDuration: snapshot.exposureDuration,
             estimatedBlur: snapshot.estimatedBlur,
             imageSize: [imageSize.width, imageSize.height],
-            depthSize: depthSize
+            depthSize: depthSize,
+            captureTransform: flatten(rotation.transform(snapshot.transform)),
+            poseSource: .capture,
+            poseNote: "notCorrected"
         )
     }
 

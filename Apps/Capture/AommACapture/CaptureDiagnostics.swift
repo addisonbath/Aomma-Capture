@@ -30,6 +30,18 @@ struct CaptureDiagnostics: Codable, Sendable {
     /// Mesh-pass load, one sample about every 5 seconds, to see what the coverage
     /// colouring costs on the device.
     var meshPerformance: [MeshPerformance] = []
+    /// What moving keyframe and shot poses into ARKit's final world map did,
+    /// when the mesh pass ended.
+    var finalPoses: FinalPoses?
+
+    struct FinalPoses: Codable, Sendable {
+        /// Tracking state of the session's last frame, or "noFrame".
+        var trackingState: String
+        /// Pose anchors in the last frame.
+        var poseAnchors: Int
+        var keyframes = PoseCorrectionSummary()
+        var shots = PoseCorrectionSummary()
+    }
 
     struct MeshPerformance: Codable, Sendable {
         /// Seconds since boot, the clock of ARFrame timestamps.
@@ -37,6 +49,8 @@ struct CaptureDiagnostics: Codable, Sendable {
         /// Seconds the counters below cover.
         var interval: TimeInterval
         var meshAnchors: Int
+        /// Anchors placed at keyframe and shot poses so far.
+        var poseAnchors: Int?
         /// ARKit's mesh anchor updates, each rebuilding that chunk's geometry.
         var anchorUpdates: Int
         /// Chunks recoloured because their coverage changed without an ARKit update.
