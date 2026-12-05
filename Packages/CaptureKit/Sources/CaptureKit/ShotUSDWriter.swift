@@ -156,7 +156,8 @@ public enum ShotUSDWriter {
 
     /// The photo on a quad `imageDistance` in front of the camera, exactly
     /// filling its view, textured by a `UsdPreviewSurface` that emits the image
-    /// so it shows unlit.
+    /// so it shows unlit. Purpose "guide": a visual aid, not scene content, so
+    /// viewers hide it unless guides are shown and consumers can skip it.
     private static func imagePlane(_ shot: ShotCamera) -> String {
         let k = shot.intrinsics
         let d = imageDistance
@@ -182,6 +183,7 @@ public enum ShotUSDWriter {
                     )
                     uniform token subdivisionScheme = "none"
                     uniform bool doubleSided = 1
+                    uniform token purpose = "guide"
                     rel material:binding = <Material>
                     def Material "Material"
                     {

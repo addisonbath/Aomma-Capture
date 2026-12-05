@@ -347,8 +347,9 @@ y up, looking down -z). They show where a person stood and looked.
   shot has a light estimate, `aomma:light:ambientIntensity` (lumens) and
   `aomma:light:ambientColorTemperature` (kelvin). A child `Mesh` `Image` shows
   the photo on a quad 0.3 m in front of the camera that exactly fills its view
-  (unlit: a `UsdPreviewSurface` emitting a `UsdUVTexture` of the JPEG). It is
-  for looking at, not measuring; `shots.json` is the full record. The light
+  (unlit: a `UsdPreviewSurface` emitting a `UsdUVTexture` of the JPEG), with
+  `purpose = "guide"`, so viewers hide it unless guides are shown and
+  consumers should skip it. It is for looking at, not measuring; `shots.json` is the full record. The light
   values are ARKit's per-view ambient estimate, not a scene light, so they are
   not authored as UsdLux.
 

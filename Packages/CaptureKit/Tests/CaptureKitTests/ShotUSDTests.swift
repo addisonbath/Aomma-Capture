@@ -46,6 +46,7 @@ struct ShotUSDTests {
         #expect(text.components(separatedBy: "aomma:light:ambientIntensity").count == 2, "the shot without an estimate has none")
         #expect(text.contains("custom string aomma:shot:label = \"Sofa \\\"wide\\\"\""))
         #expect(text.contains("asset inputs:file = @shots/003.jpg@"))
+        #expect(text.contains("uniform token purpose = \"guide\""), "the photo quad is a guide, not scene content")
         // Translation is the last row of a USD (row-vector) matrix.
         #expect(text.contains(", (1.5, 1.2, -2.25, 1.0) )"))
     }
