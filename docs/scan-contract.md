@@ -1,6 +1,13 @@
 # Scan and layer contract
 
-Version: 0.8 (draft)
+Version: 0.9 (draft)
+
+0.9 adds `lightEstimate` to each keyframe in `frames/frames.json` and each shot
+in `shots/shots.json`: ARKit's ambient intensity and colour temperature when it
+was taken. It also adds `shots.usda` (iOS, manifest role `shotCameras`): each
+shot as a USD camera at its final pose, lined up with `mesh.usda`, with its
+photo on a plane in front of it and its light estimate. Both additive; older
+scans lack them. Not yet agreed with AommA, which reads neither.
 
 0.8 (agreed 4 December 2026 with AommA's chapter 2, `PLAN-pivot.md` there)
 makes iOS capture one ARKit session: meshing, keyframes and shots from the start, no RoomPlan pass. Why: RoomPlan
@@ -15,7 +22,7 @@ in separate frames and most of `diagnostics.json`; and AommA now solves walls fr
   anchors), shot roles, `mesh.usda` with per-face class and coverage. AommA judges a scan by these contents, not by
   its version number: a scan missing one is refused for the inputs that need it.
 - Open, not agreed: a live check that each input shot has two or three reference views; tagging surfaces (wall,
-  built-in, window, mirror, door) and flagging mirrors and glass; a light estimate per shot; a held-out flag set at
+  built-in, window, mirror, door) and flagging mirrors and glass; a light estimate per shot (added in 0.9, for keyframes too); a held-out flag set at
   capture.
 
 0.7 puts keyframe and shot poses in ARKit's final world map: `transform` (and
@@ -75,6 +82,7 @@ Scan-<timestamp>/
   parametric.usdz      iOS before 0.8: level 1, RoomPlan parametric geometry
   rooms.json           iOS before 0.8: RoomPlan's CapturedRoom array, raw, in ARKit world space
   mesh.usda            both: level 2 mesh, one Mesh prim per ARKit chunk, faces classified
+  shots.usda           iOS from 0.9, if there are shots: one Camera prim per shot, with its photo and light estimate
   diagnostics.json     iOS: session diagnostics (events, load, final-pose summary)
   planes.json          visionOS: plane anchors
   roomsVision.json     visionOS: room anchors
@@ -123,7 +131,7 @@ Written on every export, before `capture.json` (`ScanFolder.writeManifest` in `C
 
 `platform` is "iOS" or "visionOS". `files` maps each role the scan holds to its
 path; the roles are `parametric`, `rooms`, `mesh`, `frames`, `shots`,
-`diagnostics`, `planes`, `roomsVision` and `poses` (`parametric` and `rooms`
+`shotCameras` (`shots.usda`, from 0.9), `diagnostics`, `planes`, `roomsVision` and `poses` (`parametric` and `rooms`
 only in iOS scans before 0.8). A consumer must reject a
 manifest whose major `contractVersion` it does not know, and ignore unknown
 fields. Treat a scan with no `manifest.json` (made before 0.4) as version 0.3
@@ -193,6 +201,7 @@ A JSON array, one object per keyframe (`RecordedFrame` in `FrameRecorder.swift`)
 | `poseCorrection` | object | from 0.7, when `poseSource` is "anchor": `translationCm` and `rotationDegrees`, how far the pose moved from `captureTransform` |
 | `poseAnchor` | string | from 0.7, when `poseSource` is "anchor": `name` of the keyframe or shot whose anchor gave the correction |
 | `poseNote` | string | from 0.7, optional: why the pose is not, or may not be, final: "notCorrected" (the session did not finish), "anchorMissing", or "tracking: <state>" (the session ended without normal tracking; the pose is still corrected) |
+| `lightEstimate` | object | from 0.9, absent if ARKit gave none: `ambientIntensity` (lumens; about 1000 is a well-lit scene), `ambientColorTemperature` (kelvin; 6500 is neutral) and `timestamp` (the frame it came from; for a shot, its own, or the latest video frame's if the high-resolution frame had none) |
 
 Poses are in ARKit's final world map (from 0.7). ARKit refines its map as the
 scan goes on and can shift it by several centimetres partway through (scan
@@ -323,12 +332,32 @@ y up, looking down -z). They show where a person stood and looked.
   visionOS gives no depth.
   `MeshUSDReader` in `CaptureKit` reads this file back.
 
+- `shots.usda` (iOS, from 0.9; `ShotUSDWriter` in `CaptureKit`): `/Shots`
+  Xform containing a `Camera` prim `Shot_<name>` per shot in `shots.json`,
+  written on export, after poses are corrected. Y up, metres, the scan's world
+  frame, so it composes with `mesh.usda` as is. `xformOp:transform` is the
+  shot's final `transform`: a USD camera looks down -z with y up, as ARKit's
+  camera axes for the upright image. The lens comes from `intrinsics`:
+  `horizontalAperture` 36, `focalLength` `fx * 36 / width`, `verticalAperture`
+  `height * focalLength / fy`, and aperture offsets for the principal point
+  (`(width/2 - cx) * 36 / width` and `(cy - height/2) * focalLength / fy`), so
+  USD's projection gives the same pixels as `intrinsics`; only these ratios
+  matter. Custom attributes: `aomma:shot:name`, `role`, `label`, `image` (asset
+  path, relative to the scan folder), `timestamp`, `poseSource`, and, when the
+  shot has a light estimate, `aomma:light:ambientIntensity` (lumens) and
+  `aomma:light:ambientColorTemperature` (kelvin). A child `Mesh` `Image` shows
+  the photo on a quad 0.3 m in front of the camera that exactly fills its view
+  (unlit: a `UsdPreviewSurface` emitting a `UsdUVTexture` of the JPEG). It is
+  for looking at, not measuring; `shots.json` is the full record. The light
+  values are ARKit's per-view ambient estimate, not a scene light, so they are
+  not authored as UsdLux.
+
 Surface classes (`SurfaceClass` in `CaptureKit`; each app maps its platform's
 enum by case, not raw value): 0 none, 1 wall, 2 floor, 3 ceiling, 4 table,
 5 seat, 6 window, 7 door, 8 stairs, 9 bed, 10 cabinet, 11 homeAppliance, 12 tv,
 13 plant. Values 8 and up only come from visionOS.
 
-Both are stopgaps until the OpenUSD core replaces them; the file names and the
+These are stopgaps until the OpenUSD core replaces them; the file names and the
 conventions above are what to rely on.
 
 ## Layers
@@ -340,6 +369,7 @@ has one writer.
 | --- | --- | --- | --- |
 | `mesh.usda` | AommACapture | AommA | current |
 | `parametric.usdz` | AommACapture | AommA | before 0.8 only |
+| `shots.usda` | AommACapture | AommA, viewers | from 0.9; not yet read by AommA |
 | `aomma.usda` | AommA | AommACapture | current (AommA side); read through `scene.usdz` and `result.json` |
 | `edits.usda` | AommACapture (visionOS review) | AommA | current (AommACapture side) |
 

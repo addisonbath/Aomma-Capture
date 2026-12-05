@@ -124,6 +124,30 @@ actor ShotRecorder {
         return summary
     }
 
+    /// Every shot as a camera for `shots.usda`, with its current poses: call
+    /// after `applyFinalPoses` so they are in ARKit's final world map.
+    func cameras() -> [ShotCamera] {
+        shots.compactMap { shot in
+            let frame = shot.frame
+            guard let transform = matrix(fromFlat: frame.transform), frame.intrinsics.count == 9, frame.imageSize.count == 2 else { return nil }
+            let k = frame.intrinsics
+            return ShotCamera(
+                name: frame.name,
+                role: shot.role.rawValue,
+                label: shot.label,
+                transform: transform,
+                intrinsics: simd_float3x3(columns: ([k[0], k[1], k[2]], [k[3], k[4], k[5]], [k[6], k[7], k[8]])),
+                imageSize: SIMD2(frame.imageSize[0], frame.imageSize[1]),
+                imagePath: "shots/\(frame.name).jpg",
+                timestamp: frame.timestamp,
+                poseSource: frame.poseSource?.rawValue,
+                lightEstimate: frame.lightEstimate.map {
+                    ShotCamera.Light(ambientIntensity: $0.ambientIntensity, ambientColorTemperature: $0.ambientColorTemperature)
+                }
+            )
+        }
+    }
+
     private func writeIndex() throws {
         try JSONEncoder().encode(shots).write(to: folder.appending(path: "shots.json"))
     }

@@ -133,6 +133,8 @@ final class CaptureModel: NSObject {
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             configuration.frameSemantics.insert(.sceneDepth)
         }
+        // On by default; set so keyframes and shots record ARKit's ambient light estimate.
+        configuration.isLightEstimationEnabled = true
         // Lets test shots be full-resolution stills.
         if let videoFormat = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             configuration.videoFormat = videoFormat
@@ -344,10 +346,14 @@ final class CaptureModel: NSObject {
         if let previousPose, frame.timestamp > previousPose.time {
             blur = Self.estimatedBlur(from: previousPose, to: (frame.timestamp, frame.camera.transform), camera: frame.camera)
         }
-        let snapshot = FrameSnapshot(frame, depthFrame: depthFrame, estimatedBlur: blur, rotation: rotation(for: frame.camera.transform))
+        var snapshot = FrameSnapshot(frame, depthFrame: depthFrame, estimatedBlur: blur, rotation: rotation(for: frame.camera.transform))
         let anchor = addPoseAnchor(at: frame.camera.transform)
         let trackingState = String(describing: frame.camera.trackingState)
         let worldMappingStatus = Self.name(of: frame.worldMappingStatus)
+        // The high-resolution frame may carry no light estimate either; then use the latest video frame's.
+        if snapshot.lightEstimate == nil {
+            snapshot.lightEstimate = arSession.currentFrame.flatMap(LightEstimate.init)
+        }
         do {
             let name = try await shotRecorder.write(
                 snapshot,
@@ -497,6 +503,13 @@ final class CaptureModel: NSObject {
                 let url = folder.appending(path: "mesh.usda")
                 let chunks = meshChunks
                 try await Task.detached { try MeshUSDWriter.write(chunks, to: url) }.value
+                urls.append(url)
+            }
+
+            // Each shot as a camera lined up with the mesh, with its photo and light estimate.
+            if let cameras = await shotRecorder?.cameras(), !cameras.isEmpty {
+                let url = folder.appending(path: "shots.usda")
+                try ShotUSDWriter.write(cameras, to: url)
                 urls.append(url)
             }
 

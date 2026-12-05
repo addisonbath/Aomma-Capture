@@ -36,6 +36,25 @@ struct RecordedFrame: Codable, Sendable {
     /// (the session did not finish), "anchorMissing", or "tracking: <state>"
     /// (the session ended without normal tracking).
     var poseNote: String?
+    /// ARKit's ambient light estimate, or nil if it gave none.
+    var lightEstimate: LightEstimate?
+}
+
+/// ARKit's ambient light estimate for a keyframe or shot (`ARLightEstimate`).
+struct LightEstimate: Codable, Sendable {
+    /// Ambient intensity in lumens; about 1000 is a well-lit scene.
+    var ambientIntensity: Double
+    /// Ambient colour temperature in kelvin; 6500 is neutral (daylight).
+    var ambientColorTemperature: Double
+    /// Timestamp of the frame the estimate came from.
+    var timestamp: TimeInterval
+
+    init?(_ frame: ARFrame) {
+        guard let estimate = frame.lightEstimate else { return nil }
+        ambientIntensity = Double(estimate.ambientIntensity)
+        ambientColorTemperature = Double(estimate.ambientColorTemperature)
+        timestamp = frame.timestamp
+    }
 }
 
 /// An anchor placed at a keyframe's or shot's camera pose, so its pose can be
@@ -103,6 +122,8 @@ struct FrameSnapshot: @unchecked Sendable {
     var rotation: ImageRotation
     /// EXIF metadata of the colour image, as ARKit reports it.
     var exif: [String: Any]
+    /// ARKit's ambient light estimate, from `frame` by default.
+    var lightEstimate: LightEstimate?
 
     /// Depth and confidence come from `depthFrame`, by default `frame` itself.
     init(_ frame: ARFrame, depthFrame: ARFrame? = nil, estimatedBlur: Float, rotation: ImageRotation) {
@@ -117,6 +138,7 @@ struct FrameSnapshot: @unchecked Sendable {
         self.estimatedBlur = estimatedBlur
         self.rotation = rotation
         exif = frame.exifData
+        lightEstimate = LightEstimate(frame)
     }
 }
 
@@ -208,7 +230,8 @@ actor FrameRecorder {
             depthSize: depthSize,
             captureTransform: flatten(rotation.transform(snapshot.transform)),
             poseSource: .capture,
-            poseNote: "notCorrected"
+            poseNote: "notCorrected",
+            lightEstimate: snapshot.lightEstimate
         )
     }
 

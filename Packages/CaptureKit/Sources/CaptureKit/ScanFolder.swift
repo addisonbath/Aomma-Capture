@@ -2,7 +2,7 @@ import Foundation
 
 /// The scan contract's version, written to `manifest.json`, `review.json` and `edits.usda`.
 /// Keep it equal to the version at the top of `docs/scan-contract.md`.
-public let scanContractVersion = "0.8"
+public let scanContractVersion = "0.9"
 
 /// A scan folder, `Documents/Scan-<unix timestamp>/`.
 public struct ScanFolder: Sendable {
@@ -130,6 +130,7 @@ public struct Manifest: Codable, Sendable {
         "mesh": "mesh.usda",
         "frames": "frames/frames.json",
         "shots": "shots/shots.json",
+        "shotCameras": "shots.usda",
         "diagnostics": "diagnostics.json",
         "planes": "planes.json",
         "roomsVision": "roomsVision.json",
