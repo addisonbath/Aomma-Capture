@@ -2,7 +2,7 @@ import ARKit
 import CaptureKit
 import Synchronization
 
-/// The mesh pass's `CoverageGrid`, shared between the depth sampling (off the
+/// The scan's `CoverageGrid`, shared between the depth sampling (off the
 /// main actor) and `MeshRenderer` (on SceneKit's render thread).
 final class CoverageTracker: Sendable {
     private let grid = Mutex(CoverageGrid())

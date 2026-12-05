@@ -2,7 +2,7 @@ import Foundation
 
 /// The scan contract's version, written to `manifest.json`, `review.json` and `edits.usda`.
 /// Keep it equal to the version at the top of `docs/scan-contract.md`.
-public let scanContractVersion = "0.7"
+public let scanContractVersion = "0.8"
 
 /// A scan folder, `Documents/Scan-<unix timestamp>/`.
 public struct ScanFolder: Sendable {
@@ -83,8 +83,8 @@ public struct CaptureInfo: Encodable, Sendable {
     public var os = DeviceInfo.osVersion
     public var platform = DeviceInfo.platform
     public var created: Date
-    /// iOS: rooms in `rooms.json`. visionOS: room anchors in `roomsVision.json`.
-    public var rooms: Int
+    /// visionOS: room anchors in `roomsVision.json`. iOS scans before 0.8: rooms in `rooms.json`.
+    public var rooms: Int?
     public var shots: Int?
     public var keyframes: Int?
     /// visionOS: plane anchors in `planes.json`.
@@ -95,7 +95,7 @@ public struct CaptureInfo: Encodable, Sendable {
     /// Filled in by `ScanFolder.writeCaptureInfo`.
     public var files: [String] = []
 
-    public init(created: Date, rooms: Int, shots: Int? = nil, keyframes: Int? = nil, planes: Int? = nil, poses: Int? = nil, marker: MarkerBoard? = nil) {
+    public init(created: Date, rooms: Int? = nil, shots: Int? = nil, keyframes: Int? = nil, planes: Int? = nil, poses: Int? = nil, marker: MarkerBoard? = nil) {
         self.created = created
         self.rooms = rooms
         self.shots = shots

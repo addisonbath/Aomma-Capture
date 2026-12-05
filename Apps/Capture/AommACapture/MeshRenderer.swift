@@ -3,7 +3,7 @@ import CaptureKit
 import SceneKit
 import Synchronization
 
-/// Draws the LiDAR mesh in an `ARSCNView` during the mesh pass, as a wireframe
+/// Draws the LiDAR mesh in an `ARSCNView` while scanning, as a wireframe
 /// coloured by how well each part has been measured (`CoverageTracker`): red
 /// where unseen, through amber, to green. See-through filled faces were tried
 /// and were hard to see over the camera image.
@@ -22,7 +22,7 @@ import Synchronization
 final class MeshRenderer: NSObject, ARSCNViewDelegate, @unchecked Sendable {
     /// Called with an event kind and detail, on any thread.
     var onSessionEvent: (@Sendable (_ kind: String, _ detail: String) -> Void)?
-    /// Set before the mesh pass starts; read on the render thread.
+    /// Set before scanning starts; read on the render thread.
     nonisolated(unsafe) var coverage: CoverageTracker?
 
     func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool { true }

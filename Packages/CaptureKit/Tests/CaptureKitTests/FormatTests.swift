@@ -136,7 +136,7 @@ struct ScanFolderTests {
         try Data("[]".utf8).write(to: folder.url.appending(path: "frames/frames.json"))
         try Data().write(to: folder.url.appending(path: "mesh.usda"))
         try folder.writeManifest()
-        try folder.writeCaptureInfo(CaptureInfo(created: folder.created, rooms: 0, shots: 0, keyframes: 0, marker: MarkerBoard()))
+        try folder.writeCaptureInfo(CaptureInfo(created: folder.created, shots: 0, keyframes: 0, marker: MarkerBoard()))
 
         let manifest = try JSONDecoder.iso8601.decode(Manifest.self, from: Data(contentsOf: folder.url.appending(path: "manifest.json")))
         #expect(manifest.scanId == "Scan-1760000000")

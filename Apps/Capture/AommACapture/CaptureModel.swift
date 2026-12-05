@@ -1,39 +1,34 @@
 import ARKit
 import CaptureKit
 import Observation
-import RoomPlan
 
-/// Drives a two-pass capture of a space:
+/// Drives the capture of a space in one ARKit session (contract 0.8): LiDAR
+/// scene reconstruction (detail level 2), plus recording of keyframes (image,
+/// depth, pose) as raw input for detail level 3, and of test shots taken on
+/// demand as ground truth for AommA.
 ///
-/// 1. Room pass (detail level 1): multi-room RoomPlan scan, parametric geometry.
-/// 2. Mesh pass (detail level 2): LiDAR scene reconstruction, plus recording
-///    of keyframes (image, depth, pose) as raw input for detail level 3, and
-///    of test shots taken on demand as ground truth for AommA.
-///
-/// RoomPlan runs the session with meshing off and does not accept it being
-/// turned on mid-scan, hence the separate passes. Both passes use the same
-/// `ARSession`; the mesh pass relocalizes into the room pass's coordinate
-/// frame through its world map.
+/// There is no RoomPlan pass any more. RoomPlan runs the session with meshing
+/// off, so it needed a second pass that restarted tracking and relocalized from
+/// a world map, which put rooms in separate frames; AommA now solves walls from
+/// the mesh and depth itself.
 @MainActor
 @Observable
 final class CaptureModel: NSObject {
     enum Phase {
         case idle
-        case scanningRoom
-        case scanningMesh
+        case scanning
         case processing
         case review
     }
 
     private(set) var phase: Phase = .idle
-    private(set) var rooms: [CapturedRoom] = []
     private(set) var meshChunks: [MeshChunk] = []
     private(set) var exportURLs: [URL] = []
     /// Number of `ARMeshAnchor`s currently in the shared session.
     private(set) var meshAnchorCount = 0
-    /// Number of keyframes recorded in the mesh pass.
+    /// Number of keyframes recorded.
     private(set) var recordedFrameCount = 0
-    /// Number of test shots taken in the mesh pass.
+    /// Number of test shots taken.
     private(set) var shotCount = 0
     /// True from pressing "Test shot" until the shot is written.
     private(set) var isTakingShot = false
@@ -56,7 +51,7 @@ final class CaptureModel: NSObject {
     }
     /// True while the camera is moving fast enough to blur keyframes, which pauses recording.
     private(set) var isMovingTooFast = false
-    /// False while ARKit is still relocalizing into the room pass's coordinate frame.
+    /// False while ARKit is starting tracking, or relocalizing after an interruption.
     private(set) var isTrackingNormal = true
     /// How usable the latest LiDAR depth map was, for hints while scanning.
     private(set) var depthQuality: DepthQuality?
@@ -64,13 +59,11 @@ final class CaptureModel: NSObject {
     private(set) var wellMeasuredFraction: Float = 0
     var errorMessage: String?
 
-    let arSession: ARSession
-    let captureView: RoomCaptureView
-    /// Shows the mesh pass. Created when that pass starts because attaching it
-    /// takes over the shared session, after which no more rooms can be scanned.
+    let arSession = ARSession()
+    /// Shows the camera and the mesh while scanning. Created when the scan starts.
     private(set) var meshView: ARSCNView?
     private let meshRenderer = MeshRenderer()
-    /// How well each part of the space has been measured, from the mesh pass's depth maps.
+    /// How well each part of the space has been measured, from the LiDAR depth maps.
     private let coverage = CoverageTracker()
     private var isMeasuringCoverage = false
     private var lastCoverageTime: TimeInterval = 0
@@ -84,7 +77,7 @@ final class CaptureModel: NSObject {
     private var hasUnwrittenEvents = false
 
     private let folder = ScanFolder()
-    /// Everything from this scan is written here: keyframes and shots during the mesh pass, the rest on export.
+    /// Everything from this scan is written here: keyframes and shots while scanning, the rest on export.
     var scanFolder: URL { folder.url }
     private var frameRecorder: FrameRecorder?
     private var shotRecorder: ShotRecorder?
@@ -116,41 +109,14 @@ final class CaptureModel: NSObject {
     /// Each pose anchor's transform at the last check, to log when ARKit moves them.
     private var poseAnchorTransforms: [UUID: simd_float4x4] = [:]
 
-    override init() {
-        let arSession = ARSession()
-        self.arSession = arSession
-        self.captureView = RoomCaptureView(frame: .zero, arSession: arSession)
-        super.init()
-        captureView.captureSession.delegate = self
+    /// Whether this device can scan: scene reconstruction needs LiDAR.
+    static var isSupported: Bool {
+        ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
     }
 
-    func startRoom() {
+    /// Starts the one session that records everything: mesh, depth, keyframes and shots.
+    func startScan() {
         exportURLs = []
-        captureView.captureSession.run(configuration: RoomCaptureSession.Configuration())
-        phase = .scanningRoom
-    }
-
-    func finishRoom() {
-        // Keep the ARSession alive so the next room stays in the same coordinate frame.
-        captureView.captureSession.stop(pauseARSession: false)
-        phase = .processing
-    }
-
-    func startMeshPass() async {
-        exportURLs = []
-        phase = .processing
-        // Reconfiguring the session restarts tracking with a new world origin
-        // (measured on device). Seeding it with the room pass's world map makes
-        // ARKit relocalize into the original coordinate frame instead.
-        let worldMap: ARWorldMap
-        do {
-            worldMap = try await arSession.currentWorldMap()
-        } catch {
-            errorMessage = error.localizedDescription
-            phase = .review
-            return
-        }
-
         meshRenderer.onSessionEvent = { [weak self] kind, detail in
             Task { @MainActor in self?.recordSessionEvent(kind, detail) }
         }
@@ -160,13 +126,10 @@ final class CaptureModel: NSObject {
         meshView.delegate = meshRenderer
         self.meshView = meshView
 
-        diagnostics.switchSamples = []
-        recordSwitchSample()
         let configuration = ARWorldTrackingConfiguration()
         // Classified, so mesh.usda carries what each face is (wall, floor, table...).
         configuration.sceneReconstruction = ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
             ? .meshWithClassification : .mesh
-        configuration.initialWorldMap = worldMap
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             configuration.frameSemantics.insert(.sceneDepth)
         }
@@ -176,7 +139,7 @@ final class CaptureModel: NSObject {
         }
         arSession.run(configuration)
         isTrackingNormal = false
-        phase = .scanningMesh
+        phase = .scanning
 
         do {
             frameRecorder = try FrameRecorder(folder: scanFolder.appending(path: "frames"))
@@ -191,19 +154,12 @@ final class CaptureModel: NSObject {
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
-
-        Task {
-            for _ in 0..<150 {
-                try? await Task.sleep(for: .milliseconds(33))
-                recordSwitchSample()
-            }
-        }
     }
 
     /// Adds an event to the diagnostics; they are written within a second
     /// (by `refreshSessionStatus`) so they survive the app being killed.
     func recordSessionEvent(_ kind: String, _ detail: String = "") {
-        guard phase == .scanningMesh else { return }
+        guard phase == .scanning else { return }
         diagnostics.sessionEvents.append(.init(
             time: ProcessInfo.processInfo.systemUptime,
             kind: kind,
@@ -212,13 +168,8 @@ final class CaptureModel: NSObject {
         ))
         hasUnwrittenEvents = true
         if kind == "failed" {
-            errorMessage = "The AR session failed: \(detail). Finish the mesh pass to keep what was captured."
+            errorMessage = "The AR session failed: \(detail). Finish the scan to keep what was captured."
         }
-    }
-
-    private func recordSwitchSample() {
-        guard let frame = arSession.currentFrame else { return }
-        diagnostics.switchSamples.append(.init(frame))
     }
 
     /// Records the current frame if the camera has moved or turned enough
@@ -229,8 +180,9 @@ final class CaptureModel: NSObject {
             stableTrackingChecks = 0
             return
         }
-        // Poses are still settling for a moment after relocalization (the first
-        // keyframe was measured 13 cm off the mesh), so wait about a second.
+        // Poses are still settling for a moment after tracking starts or
+        // relocalizes (after a relocalization the first keyframe was measured
+        // 13 cm off the mesh), so wait about a second.
         stableTrackingChecks += 1
 
         let transform = frame.camera.transform
@@ -349,7 +301,7 @@ final class CaptureModel: NSObject {
 
     /// A hint when the depth in view is poor, or nil when it is fine.
     var depthHint: String? {
-        guard phase == .scanningMesh, let quality = depthQuality, quality.validSamples > 0 else { return nil }
+        guard phase == .scanning, let quality = depthQuality, quality.validSamples > 0 else { return nil }
         if quality.medianDepth > 3 { return "Too far: move within 3 m of what you are scanning" }
         if quality.medianDepth < 0.4 { return "Too close: step back a little" }
         if quality.highConfidenceFraction < 0.5 { return "Low depth confidence: dark, shiny or glass surfaces, or dim light" }
@@ -367,7 +319,7 @@ final class CaptureModel: NSObject {
     /// and writes it to the scan's `shots/` folder.
     func takeTestShot() async {
         guard let shotRecorder, !isTakingShot else { return }
-        // Same settling time after relocalization as for keyframes.
+        // Same settling time as for keyframes.
         guard stableTrackingChecks > 20 else {
             shotMessage = "Hold on: tracking is still settling"
             return
@@ -425,11 +377,9 @@ final class CaptureModel: NSObject {
         }
     }
 
-    /// Stops the camera and LiDAR once the scan can no longer grow, that is after
-    /// the mesh pass, as when it is sent to AommA. After the room pass alone the
-    /// session keeps running: more rooms and the mesh pass need its coordinate frame.
+    /// Stops the camera and LiDAR once the scan is finished, as when it is sent to AommA.
     func stopSessionIfScanComplete() {
-        guard phase == .review, meshView != nil else { return }
+        guard phase == .review else { return }
         arSession.pause()
     }
 
@@ -480,7 +430,7 @@ final class CaptureModel: NSObject {
         return camera.intrinsics.columns.0.x * Float(camera.exposureDuration) * (turnRate + speed / 2)
     }
 
-    func finishMeshPass() async {
+    func finishScan() async {
         keyframeTask?.cancel()
         let anchors = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
         phase = .processing
@@ -533,9 +483,8 @@ final class CaptureModel: NSObject {
         diagnostics.finalPoses = summary
     }
 
-    /// Writes each captured detail level to its own file in the scan folder.
-    /// Runs after every room and after the mesh pass, so the folder is always
-    /// complete for what has been captured so far.
+    /// Writes the mesh, diagnostics, manifest and capture info to the scan
+    /// folder, when the scan ends. Keyframes and shots are already there.
     private func export() async {
         phase = .processing
         defer { phase = .review }
@@ -543,21 +492,6 @@ final class CaptureModel: NSObject {
             let folder = scanFolder
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var urls: [URL] = []
-
-            if !rooms.isEmpty {
-                // RoomPlan's own rooms in ARKit world space, the frame of the
-                // keyframe and shot poses, before StructureBuilder places them.
-                let roomsURL = folder.appending(path: "rooms.json")
-                try JSONEncoder().encode(rooms).write(to: roomsURL)
-                urls.append(roomsURL)
-
-                // Builders are not Sendable, so each call gets its own.
-                let structureBuilder = StructureBuilder(options: [.beautifyObjects])
-                let structure = try await structureBuilder.capturedStructure(from: rooms)
-                let url = folder.appending(path: "parametric.usdz")
-                try structure.export(to: url, exportOptions: .parametric)
-                urls.append(url)
-            }
 
             if !meshChunks.isEmpty {
                 let url = folder.appending(path: "mesh.usda")
@@ -581,7 +515,6 @@ final class CaptureModel: NSObject {
 
     @discardableResult
     private func writeDiagnostics() throws -> URL {
-        diagnostics.rawWalls = rooms.map { $0.walls.map(CaptureDiagnostics.Wall.init) }
         let url = scanFolder.appending(path: "diagnostics.json")
         try JSONEncoder().encode(diagnostics).write(to: url)
         hasUnwrittenEvents = false
@@ -592,7 +525,6 @@ final class CaptureModel: NSObject {
     private func writeCaptureInfo() async throws {
         try folder.writeCaptureInfo(CaptureInfo(
             created: folder.created,
-            rooms: rooms.count,
             shots: await shotRecorder?.count ?? 0,
             keyframes: recordedFrameCount,
             marker: MarkerBoard(measuredSquareMillimetres: measuredSquareMillimetres)
@@ -617,7 +549,7 @@ final class CaptureModel: NSObject {
             recordSessionEvent("meshAnchorCountDropped", "\(meshAnchorCount) -> \(count)")
         }
         meshAnchorCount = count
-        if phase == .scanningMesh { recordPoseAnchorMoves(in: frame) }
+        if phase == .scanning { recordPoseAnchorMoves(in: frame) }
         recordPerformanceSampleIfDue(at: frame.timestamp)
         if hasUnwrittenEvents {
             _ = try? writeDiagnostics()
@@ -629,10 +561,10 @@ final class CaptureModel: NSObject {
         }
     }
 
-    /// Every 5 seconds of the mesh pass, adds the renderer's and the coverage
+    /// Every 5 seconds of scanning, adds the renderer's and the coverage
     /// grid's load to the diagnostics.
     private func recordPerformanceSampleIfDue(at time: TimeInterval) {
-        guard phase == .scanningMesh else { return }
+        guard phase == .scanning else { return }
         guard let last = lastPerformanceSample else {
             lastPerformanceSample = time
             _ = meshRenderer.takeStats()
@@ -665,30 +597,5 @@ final class CaptureModel: NSObject {
         coverageSeconds = 0
         maxCoverageSeconds = 0
         hasUnwrittenEvents = true
-    }
-
-    private func process(_ data: CapturedRoomData) async {
-        do {
-            let roomBuilder = RoomBuilder(options: [.beautifyObjects])
-            rooms.append(try await roomBuilder.capturedRoom(from: data))
-        } catch {
-            errorMessage = error.localizedDescription
-            phase = rooms.isEmpty ? .idle : .review
-            return
-        }
-        await export()
-    }
-}
-
-extension CaptureModel: RoomCaptureSessionDelegate {
-    nonisolated func captureSession(_ session: RoomCaptureSession, didEndWith data: CapturedRoomData, error: (any Error)?) {
-        Task { @MainActor in
-            if let error {
-                errorMessage = error.localizedDescription
-                phase = rooms.isEmpty ? .idle : .review
-                return
-            }
-            await process(data)
-        }
     }
 }

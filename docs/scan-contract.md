@@ -1,6 +1,22 @@
 # Scan and layer contract
 
-Version: 0.7 (draft)
+Version: 0.8 (draft)
+
+0.8 (agreed 4 December 2026 with AommA's chapter 2, `PLAN-pivot.md` there)
+makes iOS capture one ARKit session: meshing, keyframes and shots from the start, no RoomPlan pass. Why: RoomPlan
+runs with meshing off, so today's second pass restarts tracking and relocalizes from a world map, the cause of rooms
+in separate frames and most of `diagnostics.json`; and AommA now solves walls from the mesh and depth itself.
+- `rooms.json` and `parametric.usdz` are no longer written. They were already iOS-only (visionOS scans never had
+  them) and `manifest.files` lists only what a scan holds, so their absence is a minor change. Old scans keep them;
+  AommA reads none of it.
+- `diagnostics.json` loses `rawWalls` and `switchSamples` (there is no pass change); `sessionEvents`, `finalPoses`
+  and `meshPerformance` stay.
+- Unchanged and relied on: keyframes and shots with depth and confidence, poses in the final world map (0.7's
+  anchors), shot roles, `mesh.usda` with per-face class and coverage. AommA judges a scan by these contents, not by
+  its version number: a scan missing one is refused for the inputs that need it.
+- Open, not agreed: a live check that each input shot has two or three reference views; tagging surfaces (wall,
+  built-in, window, mirror, door) and flagging mirrors and glass; a light estimate per shot; a held-out flag set at
+  capture.
 
 0.7 puts keyframe and shot poses in ARKit's final world map: `transform` (and
 a shot's `depthTransform`) are corrected when the session ends, by an anchor
@@ -8,7 +24,7 @@ placed when the frame was taken, and new fields keep the capture-time pose and
 say how far it moved. Names, frame and units are unchanged.
 
 0.6 added `primvars:aomma:coverage` to iOS `mesh.usda`: how well each face was
-measured by LiDAR depth during the mesh pass.
+measured by LiDAR depth during the mesh pass (from 0.8, during the scan).
 
 0.5 added `GET /scans/<scan>/runs` and a chosen run's result, so a review can be of any
 run of a scan, not only the newest.
@@ -25,18 +41,19 @@ relying on a planned item.
 ## Conventions
 
 - **Units**: metres.
-- **Up axis**: +Y (matches RoomPlan and `MeshUSDWriter`: `metersPerUnit = 1`, `upAxis = "Y"`).
+- **Up axis**: +Y (matches ARKit and `MeshUSDWriter`: `metersPerUnit = 1`, `upAxis = "Y"`).
 - **Handedness**: right-handed, as in ARKit.
 - **World frame**: every file in a scan is expressed in one ARKit world frame:
-  on iOS the one the mesh pass relocalizes into, on visionOS the session's
-  world frame while recording (its origin is near where the app opened).
+  on iOS the session's world frame (from 0.8 its origin is where the scan
+  started; before, the frame the mesh pass relocalized into), on visionOS the
+  session's world frame while recording (its origin is near where the app opened).
   Layers written by other tools must be in this same frame. Both platforms'
   frames are gravity-aligned (+Y up), so two scans of one room differ by a turn
   about +Y and a translation only.
 - **Matrices**: flat arrays of 16 floats, column-major, as in `frames.json`,
-  `shots.json` and `diagnostics.json`. `rooms.json` is RoomPlan's own encoding
+  `shots.json` and `diagnostics.json`. `rooms.json` (before 0.8) is RoomPlan's own encoding
   of `CapturedRoom`; read its matrices as column-major, flat or as four columns.
-- **Alignment caveat**: `parametric.usdz` and `mesh.usda` agree to roughly 1 to 2 cm
+- **Alignment caveat** (iOS scans before 0.8): `parametric.usdz` and `mesh.usda` agree to roughly 1 to 2 cm
   for one room, but 10 to 30 cm across a multi-room scan, not fixable by one
   rigid transform (see CLAUDE.md). A consumer must not assume the layers
   line up exactly. Prefer `mesh.usda` where accuracy matters.
@@ -55,10 +72,10 @@ typed, the folder is named `Scan-<room>-<unix timestamp>` there, the form
 Scan-<timestamp>/
   manifest.json        both: contract version, producer, files by role
   capture.json         both: what made the scan and what it holds
-  parametric.usdz      iOS: level 1, RoomPlan parametric geometry
-  rooms.json           iOS: RoomPlan's CapturedRoom array, raw, in ARKit world space
+  parametric.usdz      iOS before 0.8: level 1, RoomPlan parametric geometry
+  rooms.json           iOS before 0.8: RoomPlan's CapturedRoom array, raw, in ARKit world space
   mesh.usda            both: level 2 mesh, one Mesh prim per ARKit chunk, faces classified
-  diagnostics.json     iOS: alignment diagnostics (raw RoomPlan walls, pose samples)
+  diagnostics.json     iOS: session diagnostics (events, load, final-pose summary)
   planes.json          visionOS: plane anchors
   roomsVision.json     visionOS: room anchors
   poses.json           visionOS: head-pose trajectory
@@ -85,10 +102,10 @@ Because the pixels are stored upright, the orientation tag is always 1 and
 `PixelXDimension`/`PixelYDimension` give the stored size. EXIF focal length
 is the lens's nominal value; use `intrinsics` for geometry.
 
-`frames/` and `shots/` are written during
-the mesh pass; the files at the top level are written on export, which the
-iOS app does automatically after each room and after the mesh pass, overwriting
-the previous export. The visionOS app writes everything once, when recording ends.
+`frames/` and `shots/` are written while scanning; the files at the top
+level are written on export, which the iOS app does automatically when the
+scan ends (before 0.8, after each room and after the mesh pass, overwriting
+the previous export). The visionOS app writes everything once, when recording ends.
 
 ### `manifest.json`
 
@@ -96,17 +113,18 @@ Written on every export, before `capture.json` (`ScanFolder.writeManifest` in `C
 
 ```json
 {
-  "contractVersion": "0.7",
+  "contractVersion": "0.8",
   "scanId": "Scan-1760000000",
   "createdAt": "2026-11-16T12:00:00Z",
   "producer": { "app": "AommACapture", "version": "0.1", "build": "1", "device": "iPad8,9", "platform": "iOS" },
-  "files": { "parametric": "parametric.usdz", "rooms": "rooms.json", "mesh": "mesh.usda", "frames": "frames/frames.json" }
+  "files": { "mesh": "mesh.usda", "frames": "frames/frames.json", "shots": "shots/shots.json", "diagnostics": "diagnostics.json" }
 }
 ```
 
 `platform` is "iOS" or "visionOS". `files` maps each role the scan holds to its
 path; the roles are `parametric`, `rooms`, `mesh`, `frames`, `shots`,
-`diagnostics`, `planes`, `roomsVision` and `poses`. A consumer must reject a
+`diagnostics`, `planes`, `roomsVision` and `poses` (`parametric` and `rooms`
+only in iOS scans before 0.8). A consumer must reject a
 manifest whose major `contractVersion` it does not know, and ignore unknown
 fields. Treat a scan with no `manifest.json` (made before 0.4) as version 0.3
 from iOS.
@@ -122,7 +140,7 @@ Written on every export (`CaptureInfo` in `CaptureKit`). Counts a platform does 
 | `os` | string | OS version |
 | `platform` | string | "iOS" or "visionOS" (from 0.4) |
 | `created` | string | the scan's start time, ISO 8601 |
-| `rooms` | number | iOS: rooms in `rooms.json`; visionOS: rooms in `roomsVision.json` |
+| `rooms` | number | visionOS: rooms in `roomsVision.json`; iOS before 0.8: rooms in `rooms.json` |
 | `shots` | number | iOS: entries in `shots/shots.json` |
 | `keyframes` | number | iOS: entries in `frames/frames.json` |
 | `planes` | number | visionOS: entries in `planes.json` |
@@ -147,9 +165,9 @@ Use the measured value for scale when present. The app keeps the last value type
 as the default for the next scan, and starts from the designed size, so a value equal
 to `squareMillimetres` may not have been measured.
 
-### `rooms.json`
+### `rooms.json` (iOS before 0.8)
 
-The `[CapturedRoom]` array from RoomPlan, encoded with `JSONEncoder`, before
+Not written from 0.8; older scans keep it. The `[CapturedRoom]` array from RoomPlan, encoded with `JSONEncoder`, before
 `StructureBuilder` places the rooms. Walls, doors, windows, openings and
 objects carry their transform, dimensions and category, in ARKit world space:
 the same space as keyframe and shot poses. Each room may still be in its own
@@ -183,13 +201,13 @@ throughout), so a pose recorded at capture time can disagree with poses
 recorded after the shift, and with the mesh. The app places an `ARAnchor` at
 the camera's pose when it takes a shot, and at a keyframe at least 0.5 m or
 2 s from the last keyframe that got one. ARKit keeps anchors in step with its
-map. When the mesh pass ends, before export, each anchor's change since it was
+map. When the scan ends (before 0.8, the mesh pass), before export, each anchor's change since it was
 placed (a world-side transform, `now * placed⁻¹`) is applied to its pose; a
 keyframe without an anchor takes the change of the anchored keyframe nearest in
 time. The change multiplies from the left, so it commutes with the image
 rotation. Until then the file holds the capture-time poses with `poseSource`
 "capture" and `poseNote` "notCorrected", which is what a scan keeps if the app
-stops before the mesh pass ends. A scan made before 0.7 has none of these
+stops before the scan ends. A scan made before 0.7 has none of these
 fields: read it as `poseSource` "capture".
 
 Camera axes: x right, y up, looking down -z, relative to the stored (upright)
@@ -204,7 +222,7 @@ version 0.2 used the interface orientation only, and some came out sideways.
 
 ### `shots/shots.json`
 
-Test shots: stills taken on demand during the mesh pass, from where a person
+Test shots: stills taken on demand while scanning, from where a person
 would take a photo, as ground truth for AommA. A JSON array; each object has
 every field of `frames.json`, with the same conventions, plus:
 
@@ -236,10 +254,8 @@ frames come from the same camera, so `intrinsics` scaled by
 
 ### `diagnostics.json`
 
-Debug data for checking alignment (`CaptureDiagnostics`): `rawWalls` (per room,
-each wall's `transform` and `dimensions` as RoomPlan returned them) and
-`switchSamples` (camera poses across the pass change), and `sessionEvents`
-(mesh-pass session events: `time` in seconds since boot, `kind`, `detail`,
+Debug data (`CaptureDiagnostics`): `sessionEvents`
+(session events while scanning: `time` in seconds since boot, `kind`, `detail`,
 `meshAnchors`; kinds include `interrupted`, `interruptionEnded`,
 `trackingState`, `meshAnchorRemoved`, `meshAnchorCountDropped`, `failed`,
 `memoryWarning` and, from 0.7, `poseAnchorsMoved`: ARKit moved pose anchors by
@@ -247,11 +263,13 @@ at least 2 mm or 0.1 degrees since the last check, about once a second, with
 the largest move and the shots moved), from 0.7 `finalPoses` (the last frame's
 `trackingState`, `poseAnchors` in it, and for `keyframes` and `shots`: `total`,
 `anchored`, `maxTranslationCm`, `maxRotationDegrees`), and from 0.6 `meshPerformance` (about every 5 seconds of the
-mesh pass: mesh anchor updates, recolours, vertices coloured, colouring time
+scan: mesh anchor updates, recolours, vertices coloured, colouring time
 off the render thread and time putting meshes on screen on it, rendered frames, depth maps added to coverage and their time, coverage cells
-and the share well measured). During the mesh pass it is rewritten within a second of a
+and the share well measured). While scanning it is rewritten within a second of a
 new event, so it survives the app being killed. Consumers should not depend
-on it.
+on it. Scans before 0.8 also have `rawWalls` (per room, each wall's
+`transform` and `dimensions` as RoomPlan returned them) and `switchSamples`
+(camera poses across the change from room pass to mesh pass).
 
 ### `planes.json` (visionOS)
 
@@ -284,7 +302,7 @@ y up, looking down -z). They show where a person stood and looked.
 
 ### USD files
 
-- `parametric.usdz`: RoomPlan's built-in export. Its prim structure is
+- `parametric.usdz` (iOS before 0.8): RoomPlan's built-in export. Its prim structure is
   RoomPlan's, not ours; do not rely on prim names yet.
 - `mesh.usda`: `/Mesh` Xform containing `Mesh` prims `Chunk_<index>`, with
   points already in world space. Y up, metres. From 0.4, each prim whose mesh
@@ -295,7 +313,7 @@ y up, looking down -z). They show where a person stood and looked.
   `interpolation = "uniform"`: one value per face from 0 (never measured) to
   1 (well measured), to two decimals. ARKit's mesh has no confidence of its own,
   so this stands in for one: `CoverageGrid` in `CaptureKit` adds up, in 5 cm
-  cells, the mesh pass's LiDAR depth samples by confidence (high 1, medium 0.25,
+  cells, the scan's LiDAR depth samples by confidence (high 1, medium 0.25,
   low 0), range (full to 2 m, none beyond 5 m) and angle to the surface (none
   beyond about 73 degrees). A face scores 1 once its cell has the equivalent of
   five good views from at least two directions, and at most 0.6 from one.
@@ -320,7 +338,8 @@ has one writer.
 
 | Layer | Writer | Reader | Status |
 | --- | --- | --- | --- |
-| `parametric.usdz`, `mesh.usda` | AommACapture | AommA | current |
+| `mesh.usda` | AommACapture | AommA | current |
+| `parametric.usdz` | AommACapture | AommA | before 0.8 only |
 | `aomma.usda` | AommA | AommACapture | current (AommA side); read through `scene.usdz` and `result.json` |
 | `edits.usda` | AommACapture (visionOS review) | AommA | current (AommACapture side) |
 
@@ -380,7 +399,7 @@ Vision Pro after aligning the result to it. The app writes
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `contractVersion` | string | "0.7" |
+| `contractVersion` | string | "0.8" |
 | `scan` | string | AommA's scan folder name |
 | `runId` | string | the run reviewed |
 | `created` | string | ISO 8601 |
@@ -431,7 +450,7 @@ Reading `edits.usda` as constraints on the next run is planned on the AommA side
 {
   "scan": "Scan-Office-1760000000",
   "runId": "<run folder name>",
-  "contractVersion": "0.7",
+  "contractVersion": "0.8",
   "scene": "scene.usdz",
   "objects": [ { "objectId": "sofa-1", "primPath": "/AommA/Objects/Sofa_01", "label": "sofa" } ]
 }
@@ -459,5 +478,3 @@ read `customData`, which is why the object list travels in `result.json`.
   Location aligned requirement) before the first consumer, and how that is recorded in the manifest.
   The visionOS app keeps a world anchor per aligned scan on the headset, which is
   local to that device, not a shared location.
-- Whether `parametric.usdz` and `mesh.usda` stay separate files or become
-  variants of one layered scene.

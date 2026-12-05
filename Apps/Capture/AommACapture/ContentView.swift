@@ -1,6 +1,5 @@
 import CaptureKit
 import CaptureKitUI
-import RoomPlan
 import SwiftUI
 
 struct ContentView: View {
@@ -10,16 +9,15 @@ struct ContentView: View {
     @State private var isSendingScan = false
 
     var body: some View {
-        if RoomCaptureSession.isSupported {
+        if CaptureModel.isSupported {
             ZStack(alignment: .bottom) {
-                Group {
-                    if let meshView = model.meshView {
-                        UIViewHost(view: meshView)
-                    } else {
-                        UIViewHost(view: model.captureView)
-                    }
+                if let meshView = model.meshView {
+                    UIViewHost(view: meshView)
+                        .ignoresSafeArea()
+                } else {
+                    Color.black
+                        .ignoresSafeArea()
                 }
-                .ignoresSafeArea()
                 controls
             }
             // Auto-lock interrupts the session, which can lose tracking and the mesh.
@@ -58,18 +56,16 @@ struct ContentView: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
-            Text("Rooms: \(model.rooms.count) · Mesh anchors: \(model.meshAnchorCount) · Frames: \(model.recordedFrameCount) · Shots: \(model.shotCount)")
+            Text("Mesh anchors: \(model.meshAnchorCount) · Frames: \(model.recordedFrameCount) · Shots: \(model.shotCount)")
                 .font(.footnote.monospacedDigit())
 
             switch model.phase {
             case .idle:
-                Button("Scan room") { model.startRoom() }
+                Button("Start scan") { model.startScan() }
                 if PhotoCamera.isAvailable {
                     Button("Photo for AommA") { isTakingPhoto = true }
                 }
-            case .scanningRoom:
-                Button("Finish room") { model.finishRoom() }
-            case .scanningMesh:
+            case .scanning:
                 if model.isTrackingNormal {
                     if model.isMovingTooFast {
                         Text("Slow down: recording paused")
@@ -106,29 +102,25 @@ struct ContentView: View {
                             Task { await model.takeTestShot() }
                         }
                         .disabled(model.isMovingTooFast || model.isTakingShot)
-                        Button("Finish mesh") {
-                            Task { await model.finishMeshPass() }
+                        Button("Finish scan") {
+                            Task { await model.finishScan() }
                         }
                         .disabled(model.isTakingShot)
                     }
                 } else {
-                    Text("Relocalizing: point at an area you already scanned")
+                    Text(model.meshAnchorCount == 0
+                        ? "Starting tracking: move slowly, pointing at textured surfaces"
+                        : "Relocalizing: point at an area you already scanned")
                         .font(.footnote)
                     // Lets the user keep what was captured if tracking does not come back.
-                    Button("Finish mesh") {
-                        Task { await model.finishMeshPass() }
+                    Button("Finish scan") {
+                        Task { await model.finishScan() }
                     }
                     .disabled(model.isTakingShot)
                 }
             case .processing:
                 ProgressView()
             case .review:
-                if model.meshView == nil {
-                    Button("Add another room") { model.startRoom() }
-                    Button("Scan mesh") {
-                        Task { await model.startMeshPass() }
-                    }
-                }
                 if model.referenceShotCount > 0 {
                     measuredSquareField
                         .onChange(of: model.measuredSquareText) {
@@ -142,8 +134,7 @@ struct ContentView: View {
                         isSendingScan = true
                     }
                 }
-                // Before the mesh pass this redoes a bad room pass: adding a room instead would leave
-                // the bad one in rooms.json. After it the scan cannot grow, so this is the only way on.
+                // A finished scan cannot grow, so this is the only way on.
                 Button("New scan", action: startNewScan)
             }
         }
@@ -165,7 +156,7 @@ struct ContentView: View {
         }
     }
 
-    /// Replaces the model, which gives a new session, scan folder and room view.
+    /// Replaces the model, which gives a new session, scan folder and view.
     private func startNewScan() {
         model.arSession.pause()
         model = CaptureModel()
