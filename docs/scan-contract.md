@@ -8,7 +8,7 @@ was taken. It also adds `shots.usda` (iOS, manifest role `shotCameras`): each
 shot as a USD camera at its final pose, lined up with `mesh.usda`, with its
 photo on a plane in front of it and its light estimate. Both additive; older
 scans lack them. Not yet agreed with AommA, which reads neither.
-Experimental in 0.9: an ARKit environment probe at each shot, saved as
+Experimental in 0.9, switched on in the app for testing (off by default): an ARKit environment probe at each shot, saved as
 `probes/<nnn>.exr` and described by the shot's `environmentProbe` (below). Its
 orientation has not been checked on device.
 
@@ -293,7 +293,8 @@ Debug data (`CaptureDiagnostics`): `sessionEvents`
 at least 2 mm or 0.1 degrees since the last check, about once a second, with
 the largest move and the shots moved), from 0.7 `finalPoses` (the last frame's
 `trackingState`, `poseAnchors` in it, and for `keyframes` and `shots`: `total`,
-`anchored`, `maxTranslationCm`, `maxRotationDegrees`), and from 0.6 `meshPerformance` (about every 5 seconds of the
+`anchored`, `maxTranslationCm`, `maxRotationDegrees`), from 0.9 `environmentProbes` (whether the scan placed
+environment probes at shots, which costs GPU time), and from 0.6 `meshPerformance` (about every 5 seconds of the
 scan: mesh anchor updates, recolours, vertices coloured, colouring time
 off the render thread and time putting meshes on screen on it, rendered frames, depth maps added to coverage and their time, coverage cells
 and the share well measured). While scanning it is rewritten within a second of a

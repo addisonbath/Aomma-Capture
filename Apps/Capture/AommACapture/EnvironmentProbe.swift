@@ -23,6 +23,8 @@ struct EnvironmentProbeRecord: Encodable, Sendable {
 /// Environment probes at test shots: ARKit builds a cube map of the
 /// surroundings at each one, which is saved as a lat-long EXR when the scan ends.
 enum EnvironmentProbe {
+    /// UserDefaults key for whether scans place probes.
+    static let enabledKey = "environmentProbesEnabled"
     /// Every probe anchor's name starts with this, followed by its shot's name.
     static let namePrefix = "aommaProbe:"
     /// Room-sized: the region ARKit treats the probe as describing.

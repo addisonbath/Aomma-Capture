@@ -13,6 +13,9 @@ struct CaptureDiagnostics: Codable, Sendable {
     /// What moving keyframe and shot poses into ARKit's final world map did,
     /// when the scan ended.
     var finalPoses: FinalPoses?
+    /// Whether the scan placed environment probes at shots (experimental),
+    /// which costs GPU time: compare `meshPerformance` with it on and off.
+    var environmentProbes: Bool?
 
     struct FinalPoses: Codable, Sendable {
         /// Tracking state of the session's last frame, or "noFrame".
