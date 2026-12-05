@@ -22,6 +22,8 @@ public struct ShotCamera: Sendable, Equatable {
     /// "anchor" or "capture", as in `shots.json`.
     public var poseSource: String?
     public var lightEstimate: Light?
+    /// The shot's environment probe as a lat-long EXR, relative to the scan folder, or nil.
+    public var environmentMap: String?
 
     public struct Light: Sendable, Equatable {
         /// Lumens; about 1000 is a well-lit scene.
@@ -37,7 +39,8 @@ public struct ShotCamera: Sendable, Equatable {
 
     public init(
         name: String, role: String, label: String, transform: simd_float4x4, intrinsics: simd_float3x3,
-        imageSize: SIMD2<Int>, imagePath: String, timestamp: TimeInterval, poseSource: String?, lightEstimate: Light?
+        imageSize: SIMD2<Int>, imagePath: String, timestamp: TimeInterval, poseSource: String?, lightEstimate: Light?,
+        environmentMap: String? = nil
     ) {
         self.name = name
         self.role = role
@@ -49,6 +52,7 @@ public struct ShotCamera: Sendable, Equatable {
         self.timestamp = timestamp
         self.poseSource = poseSource
         self.lightEstimate = lightEstimate
+        self.environmentMap = environmentMap
     }
 }
 
@@ -125,6 +129,10 @@ public enum ShotUSDWriter {
                     custom double aomma:light:ambientColorTemperature = \(estimate.ambientColorTemperature)
 
             """
+        }
+        if let map = shot.environmentMap {
+            // An image like a DomeLight's latlong texture, not a light: dome lights add up.
+            light += "        custom asset aomma:light:environment = @\(map)@\n"
         }
         var poseSource = ""
         if let source = shot.poseSource {

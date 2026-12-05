@@ -30,11 +30,13 @@ struct RecordedShot: Encodable, Sendable {
     var rotation: ImageRotation
     var trackingState: String
     var worldMappingStatus: String
+    /// ARKit's environment probe at the shot, saved when the scan ends.
+    var environmentProbe: EnvironmentProbeRecord?
     /// The anchor placed at the shot's camera pose; not written.
     var anchor: PoseAnchor?
 
     private enum CodingKeys: String, CodingKey {
-        case label, role, highResolution, depthTimestamp, depthTransform, captureDepthTransform, rotation, trackingState, worldMappingStatus
+        case label, role, highResolution, depthTimestamp, depthTransform, captureDepthTransform, rotation, trackingState, worldMappingStatus, environmentProbe
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -49,6 +51,7 @@ struct RecordedShot: Encodable, Sendable {
         try container.encode(rotation, forKey: .rotation)
         try container.encode(trackingState, forKey: .trackingState)
         try container.encode(worldMappingStatus, forKey: .worldMappingStatus)
+        try container.encodeIfPresent(environmentProbe, forKey: .environmentProbe)
     }
 }
 
@@ -124,6 +127,14 @@ actor ShotRecorder {
         return summary
     }
 
+    /// Records each shot's environment probe, by shot name, and rewrites `shots.json`.
+    func setEnvironmentProbes(_ probes: [String: EnvironmentProbeRecord]) throws {
+        for index in shots.indices {
+            if let probe = probes[shots[index].frame.name] { shots[index].environmentProbe = probe }
+        }
+        try writeIndex()
+    }
+
     /// Every shot as a camera for `shots.usda`, with its current poses: call
     /// after `applyFinalPoses` so they are in ARKit's final world map.
     func cameras() -> [ShotCamera] {
@@ -143,7 +154,8 @@ actor ShotRecorder {
                 poseSource: frame.poseSource?.rawValue,
                 lightEstimate: frame.lightEstimate.map {
                     ShotCamera.Light(ambientIntensity: $0.ambientIntensity, ambientColorTemperature: $0.ambientColorTemperature)
-                }
+                },
+                environmentMap: shot.environmentProbe?.file
             )
         }
     }

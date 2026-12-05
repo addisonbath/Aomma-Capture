@@ -8,6 +8,9 @@ was taken. It also adds `shots.usda` (iOS, manifest role `shotCameras`): each
 shot as a USD camera at its final pose, lined up with `mesh.usda`, with its
 photo on a plane in front of it and its light estimate. Both additive; older
 scans lack them. Not yet agreed with AommA, which reads neither.
+Experimental in 0.9: an ARKit environment probe at each shot, saved as
+`probes/<nnn>.exr` and described by the shot's `environmentProbe` (below). Its
+orientation has not been checked on device.
 
 0.8 (agreed 4 December 2026 with AommA's chapter 2, `PLAN-pivot.md` there)
 makes iOS capture one ARKit session: meshing, keyframes and shots from the start, no RoomPlan pass. Why: RoomPlan
@@ -83,6 +86,8 @@ Scan-<timestamp>/
   rooms.json           iOS before 0.8: RoomPlan's CapturedRoom array, raw, in ARKit world space
   mesh.usda            both: level 2 mesh, one Mesh prim per ARKit chunk, faces classified
   shots.usda           iOS from 0.9, if there are shots: one Camera prim per shot, with its photo and light estimate
+  probes/              iOS from 0.9, experimental: one environment map per shot
+    <nnn>.exr          lat-long, half-float linear RGB, OpenEXR orientation, world +Y up
   diagnostics.json     iOS: session diagnostics (events, load, final-pose summary)
   planes.json          visionOS: plane anchors
   roomsVision.json     visionOS: room anchors
@@ -246,6 +251,7 @@ every field of `frames.json`, with the same conventions, plus:
 | `rotation` | string | rotation applied: "none", "clockwise", "half", "counterclockwise" |
 | `trackingState` | string | ARKit tracking state when taken |
 | `worldMappingStatus` | string | "notAvailable", "limited", "extending" or "mapped" |
+| `environmentProbe` | object | from 0.9, experimental, absent if the shot has no probe: `file` (the EXR, relative to the scan folder; absent if none was written), `center` (3 floats, world, final map), `extent` (3 floats, metres), `cubeSize` (texels per cube face), `pixelFormat` (ARKit's texture format), `note` ("noTexture" or "failed: <error>" when there is no file) |
 
 `role` is absent from scans made before version 0.3; read such shots as
 `"input"`. The app guides reference shots with the marker up first, then input
@@ -254,6 +260,22 @@ show the board and input shots not to. A consumer that needs to know whether the
 board is in a shot detects it (OpenCV `CharucoDetector` with the `marker`
 definition). Scans up to early 0.4 also have a `markerUp` bool, what the user
 said rather than a detection; ignore it.
+
+An environment probe (experimental, from 0.9) is an `AREnvironmentProbeAnchor`
+the app places at the shot's camera position, aligned with the world axes, with
+a 4 m extent. ARKit fills its cube map in the background from what the camera
+has seen, and guesses directions it has not (with a learned model). When the
+scan ends, the app reads each probe's latest texture and writes it as a
+lat-long EXR twice as wide as high (height twice the cube face size, at most
+512), in OpenEXR's orientation, which UsdLux's `DomeLight` uses with +Y up:
+the image centre is world +Z, a quarter of the width left of centre +X, the
+top row +Y. Values are linear and HDR when ARKit gives a half-float texture,
+but in no calibrated unit, and depend on the camera's exposure: use them for
+the direction and relative strength of light, not absolute brightness. The map
+covers everything seen until the scan ended, not only at the shot. Not yet
+checked on device: that the cube faces are oriented as Metal's table says
+(cube maps are often mirrored against a right-handed world); compare a bright
+window or lamp in the map with where it is in the mesh before relying on it.
 
 A high-resolution frame often has no depth of its own, so the depth may come
 from the latest video frame: `timestamp` and `depthTimestamp` then differ, and
@@ -345,7 +367,11 @@ y up, looking down -z). They show where a person stood and looked.
   matter. Custom attributes: `aomma:shot:name`, `role`, `label`, `image` (asset
   path, relative to the scan folder), `timestamp`, `poseSource`, and, when the
   shot has a light estimate, `aomma:light:ambientIntensity` (lumens) and
-  `aomma:light:ambientColorTemperature` (kelvin). A child `Mesh` `Image` shows
+  `aomma:light:ambientColorTemperature` (kelvin), and, when it has an
+  environment probe (experimental), `aomma:light:environment`, the asset path
+  of its EXR. That is a texture to make a `DomeLight` from when rendering from
+  that shot; the layer authors no lights, since every dome light in a stage
+  adds to the others. A child `Mesh` `Image` shows
   the photo on a quad 0.3 m in front of the camera that exactly fills its view
   (unlit: a `UsdPreviewSurface` emitting a `UsdUVTexture` of the JPEG), with
   `purpose = "guide"`, so viewers hide it unless guides are shown and

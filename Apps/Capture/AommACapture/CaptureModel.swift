@@ -135,6 +135,10 @@ final class CaptureModel: NSObject {
         }
         // On by default; set so keyframes and shots record ARKit's ambient light estimate.
         configuration.isLightEstimationEnabled = true
+        // An environment probe at each test shot (experimental): ARKit builds a
+        // cube map of the surroundings there, saved when the scan ends.
+        configuration.environmentTexturing = .manual
+        configuration.wantsHDREnvironmentTextures = true
         // Lets test shots be full-resolution stills.
         if let videoFormat = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             configuration.videoFormat = videoFormat
@@ -367,6 +371,7 @@ final class CaptureModel: NSObject {
                 anchor: anchor
             )
             shotAnchorNames[anchor.identifier] = name
+            arSession.add(anchor: EnvironmentProbe.anchor(at: frame.camera.transform, shot: name))
             shotCount = await shotRecorder.count
             switch shotRole {
             case .input: inputShotCount += 1
@@ -459,6 +464,7 @@ final class CaptureModel: NSObject {
             try? await Task.sleep(for: .milliseconds(50))
         }
         await applyFinalPoses()
+        await saveEnvironmentProbes()
         do {
             try await frameRecorder?.writeIndex()
         } catch {
@@ -487,6 +493,59 @@ final class CaptureModel: NSObject {
             errorMessage = error.localizedDescription
         }
         diagnostics.finalPoses = summary
+    }
+
+    /// Saves each shot's environment probe as a lat-long EXR in `probes/` and
+    /// records it in `shots.json`. The session is still running here, so the
+    /// probes hold ARKit's latest textures and positions in its final world map.
+    private func saveEnvironmentProbes() async {
+        guard let shotRecorder, let frame = arSession.currentFrame else { return }
+        let probes = frame.anchors.compactMap { $0 as? AREnvironmentProbeAnchor }
+            .filter { $0.name?.hasPrefix(EnvironmentProbe.namePrefix) == true }
+        guard !probes.isEmpty else { return }
+        let folder = scanFolder.appending(path: "probes")
+        var records: [String: EnvironmentProbeRecord] = [:]
+        var written = 0
+        for probe in probes {
+            let shot = String(probe.name!.dropFirst(EnvironmentProbe.namePrefix.count))
+            let t = probe.transform
+            var record = EnvironmentProbeRecord(
+                center: [t.columns.3.x, t.columns.3.y, t.columns.3.z],
+                extent: [probe.extent.x, probe.extent.y, probe.extent.z]
+            )
+            guard let texture = probe.environmentTexture else {
+                record.note = "noTexture"
+                records[shot] = record
+                continue
+            }
+            record.cubeSize = texture.width
+            record.pixelFormat = EnvironmentProbe.name(of: texture.pixelFormat)
+            do {
+                let cube = try EnvironmentProbe.readCubeMap(texture)
+                // The probe was placed world-aligned, but a map correction may have turned it.
+                let rotation = simd_float3x3(
+                    SIMD3(t.columns.0.x, t.columns.0.y, t.columns.0.z),
+                    SIMD3(t.columns.1.x, t.columns.1.y, t.columns.1.z),
+                    SIMD3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
+                )
+                let url = folder.appending(path: "\(shot).exr")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try await Task.detached(priority: .userInitiated) {
+                    try EnvironmentProbe.writeLatLong(cube, worldToCube: rotation.transpose, to: url)
+                }.value
+                record.file = "probes/\(shot).exr"
+                written += 1
+            } catch {
+                record.note = "failed: \(error.localizedDescription)"
+            }
+            records[shot] = record
+        }
+        recordSessionEvent("environmentProbes", "\(written) of \(probes.count) written")
+        do {
+            try await shotRecorder.setEnvironmentProbes(records)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     /// Writes the mesh, diagnostics, manifest and capture info to the scan
