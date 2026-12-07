@@ -85,9 +85,6 @@ struct ContentView: View {
             switch model.phase {
             case .idle:
                 Button("Start scan") { model.startScan() }
-                Toggle("Environment probes at shots (test)", isOn: $model.environmentProbesEnabled)
-                    .font(.footnote)
-                    .fixedSize()
                 if PhotoCamera.isAvailable {
                     Button("Photo for AommA") { isTakingPhoto = true }
                 }

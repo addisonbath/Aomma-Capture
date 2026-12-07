@@ -49,13 +49,6 @@ final class CaptureModel: NSObject {
         .flatMap { $0.isEmpty ? nil : $0 } ?? String(format: "%g", MarkerBoard().squareMillimetres) {
         didSet { UserDefaults.standard.set(measuredSquareText, forKey: MarkerBoard.measuredSquareKey) }
     }
-    /// Whether the next scan places an environment probe at each shot
-    /// (experimental, for testing quality and cost). Remembered between launches.
-    var environmentProbesEnabled = UserDefaults.standard.bool(forKey: EnvironmentProbe.enabledKey) {
-        didSet { UserDefaults.standard.set(environmentProbesEnabled, forKey: EnvironmentProbe.enabledKey) }
-    }
-    /// Whether the current scan places probes; fixed when it starts.
-    private var scanUsesProbes = false
     /// True while the camera is moving fast enough to blur keyframes, which pauses recording.
     private(set) var isMovingTooFast = false
     /// False while ARKit is starting tracking, or relocalizing after an interruption.
@@ -142,15 +135,12 @@ final class CaptureModel: NSObject {
         }
         // On by default; set so keyframes and shots record ARKit's ambient light estimate.
         configuration.isLightEstimationEnabled = true
-        // An environment probe at each test shot (experimental, switched on the
-        // start screen): ARKit builds a cube map of the surroundings there,
-        // saved when the scan ends.
-        scanUsesProbes = environmentProbesEnabled
-        diagnostics.environmentProbes = scanUsesProbes
-        if scanUsesProbes {
-            configuration.environmentTexturing = .manual
-            configuration.wantsHDREnvironmentTextures = true
-        }
+        // An environment probe at each test shot: ARKit builds a cube map of the
+        // surroundings there, saved when the scan ends. Cost no measurable
+        // frame rate on device (iPhone 17 Pro).
+        diagnostics.environmentProbes = true
+        configuration.environmentTexturing = .manual
+        configuration.wantsHDREnvironmentTextures = true
         // Lets test shots be full-resolution stills.
         if let videoFormat = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             configuration.videoFormat = videoFormat
@@ -383,9 +373,7 @@ final class CaptureModel: NSObject {
                 anchor: anchor
             )
             shotAnchorNames[anchor.identifier] = name
-            if scanUsesProbes {
-                arSession.add(anchor: EnvironmentProbe.anchor(at: frame.camera.transform, shot: name))
-            }
+            arSession.add(anchor: EnvironmentProbe.anchor(at: frame.camera.transform, shot: name))
             shotCount = await shotRecorder.count
             switch shotRole {
             case .input: inputShotCount += 1
