@@ -254,8 +254,9 @@ every field of `frames.json`, with the same conventions, plus:
 | `environmentProbe` | object | from 0.9, experimental, absent if the shot has no probe: `file` (the EXR, relative to the scan folder; absent if none was written), `center` (3 floats, world, final map), `extent` (3 floats, metres), `cubeSize` (texels per cube face), `pixelFormat` (ARKit's texture format), `note` ("noTexture" or "failed: <error>" when there is no file) |
 
 `role` is absent from scans made before version 0.3; read such shots as
-`"input"`. The app guides reference shots with the marker up first, then input
-shots with it down, and records only the role: reference shots are assumed to
+`"input"`. The app starts on input shots; for a scan AommA will score it guides
+reference shots with the marker up, then input shots with it down, and records
+only the role: reference shots are assumed to
 show the board and input shots not to. A consumer that needs to know whether the
 board is in a shot detects it (OpenCV `CharucoDetector` with the `marker`
 definition). Scans up to early 0.4 also have a `markerUp` bool, what the user

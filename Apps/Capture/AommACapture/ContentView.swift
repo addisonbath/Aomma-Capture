@@ -88,8 +88,8 @@ struct ContentView: View {
                         .font(.footnote)
                     HStack {
                         Picker("Shot role", selection: $model.shotRole) {
-                            Text("Reference").tag(ShotRole.reference)
                             Text("Input").tag(ShotRole.input)
+                            Text("Reference").tag(ShotRole.reference)
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 200)

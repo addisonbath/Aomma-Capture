@@ -36,9 +36,9 @@ final class CaptureModel: NSObject {
     private(set) var shotMessage: String?
     /// Label stored with the next test shot, kept between shots.
     var shotLabel = ""
-    /// Role of the next test shot. Reference shots come first, with the marker
-    /// up; input shots follow, with it down.
-    var shotRole = ShotRole.reference
+    /// Role of the next test shot. Input by default; reference shots, with the
+    /// marker up, are only needed for scans AommA will score.
+    var shotRole = ShotRole.input
     /// Test shots taken so far, by role.
     private(set) var referenceShotCount = 0
     private(set) var inputShotCount = 0
@@ -415,19 +415,22 @@ final class CaptureModel: NSObject {
         return value
     }
 
-    /// What to do next, following the protocol: reference shots with the
-    /// marker up first, then input shots with it down. The role is all that is
-    /// recorded; AommA detects the board in the images.
+    /// What to do next. Input shots by default, with no marker; for a scan
+    /// AommA will score, reference shots with the marker up, then input shots
+    /// with it down. The role is all that is recorded; AommA detects the board
+    /// in the images.
     var shotGuidance: String {
         switch shotRole {
         case .reference where referenceShotCount >= 4:
             "\(referenceShotCount) reference shots. When done, take the marker down and switch to Input"
         case .reference:
             "Reference shot \(referenceShotCount + 1) of 4–6, marker up and in view, unlike the input positions"
-        case .input where inputShotCount == 0:
+        case .input where referenceShotCount > 0 && inputShotCount == 0:
             "Marker down? Input shots must not see it. Then shoot where a person would take a photo"
-        case .input:
+        case .input where referenceShotCount > 0:
             "Input shots, marker down: where a person would take a photo"
+        case .input:
+            "Input shots: where a person would take a photo. For a scan AommA will score, switch to Reference first"
         }
     }
 
