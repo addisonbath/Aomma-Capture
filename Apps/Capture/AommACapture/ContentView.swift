@@ -17,6 +17,10 @@ struct ContentView: View {
                 } else {
                     Color.black
                         .ignoresSafeArea()
+                    // Until the first scan starts there is no camera view behind the controls.
+                    if model.phase == .idle {
+                        logo
+                    }
                 }
                 controls
             }
@@ -52,6 +56,25 @@ struct ContentView: View {
                 description: Text("Scanning needs an iPhone or iPad with a LiDAR sensor.")
             )
         }
+    }
+
+    /// The app's logo (the app icon's image), centred in the space above the controls.
+    private var logo: some View {
+        VStack(spacing: 16) {
+            Image("Logo")
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 220, maxHeight: 220)
+                .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+                .accessibilityHidden(true)
+            Text("AommA Capture")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Keeps the logo clear of the start-screen controls along the bottom.
+        .padding(.bottom, 200)
     }
 
     private var controls: some View {
