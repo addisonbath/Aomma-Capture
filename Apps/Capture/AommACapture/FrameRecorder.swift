@@ -38,6 +38,19 @@ struct RecordedFrame: Codable, Sendable {
     var poseNote: String?
     /// ARKit's ambient light estimate, or nil if it gave none.
     var lightEstimate: LightEstimate?
+    /// The camera's focus when the frame was taken; nil before contract 0.11.
+    var focus: FocusState?
+}
+
+/// Whether the camera's focus was fixed for the scan, and where its lens was.
+/// Lens distortion and focal length shift as the lens moves, so frames with
+/// one lens position can share one distortion fit.
+struct FocusState: Codable, Sendable {
+    /// True when the scan ran with ARKit's autofocus off.
+    var locked: Bool
+    /// `AVCaptureDevice.lensPosition` (0 nearest, 1 farthest) when the frame
+    /// was recorded; nil if ARKit gave no capture device.
+    var lensPosition: Float?
 }
 
 /// ARKit's ambient light estimate for a keyframe or shot (`ARLightEstimate`).
@@ -129,6 +142,8 @@ struct FrameSnapshot: @unchecked Sendable {
     var exif: [String: Any]
     /// ARKit's ambient light estimate, from `frame` by default.
     var lightEstimate: LightEstimate?
+    /// The camera's focus, set by the caller.
+    var focus: FocusState?
 
     /// Depth and confidence come from `depthFrame`, by default `frame` itself.
     init(_ frame: ARFrame, depthFrame: ARFrame? = nil, estimatedBlur: Float, rotation: ImageRotation) {
@@ -236,7 +251,8 @@ actor FrameRecorder {
             captureTransform: flatten(rotation.transform(snapshot.transform)),
             poseSource: .capture,
             poseNote: "notCorrected",
-            lightEstimate: snapshot.lightEstimate
+            lightEstimate: snapshot.lightEstimate,
+            focus: snapshot.focus
         )
     }
 

@@ -1,6 +1,13 @@
 # Scan and layer contract
 
-Version: 0.10 (draft)
+Version: 0.11 (draft)
+
+0.11 (asked for by AommA, December 2026) runs scans with ARKit's autofocus off
+and adds `focus` to each keyframe and shot: whether focus was locked and the
+lens position. The stills carry radial distortion that ARKit's pinhole
+intrinsics leave out, and it shifts as the lens moves; with the lens fixed,
+one distortion fit (k1, k2 over a scan's board views) holds for the whole scan.
+Additive; older scans lack `focus` and ran with autofocus on.
 
 0.10 (agreed with AommA, December 2026) has the app write every shot's `role`
 as `"auto"`: the person no longer chooses input or reference. AommA detects the
@@ -215,6 +222,7 @@ A JSON array, one object per keyframe (`RecordedFrame` in `FrameRecorder.swift`)
 | `poseCorrection` | object | from 0.7, when `poseSource` is "anchor": `translationCm` and `rotationDegrees`, how far the pose moved from `captureTransform` |
 | `poseAnchor` | string | from 0.7, when `poseSource` is "anchor": `name` of the keyframe or shot whose anchor gave the correction |
 | `poseNote` | string | from 0.7, optional: why the pose is not, or may not be, final: "notCorrected" (the session did not finish), "anchorMissing", or "tracking: <state>" (the session ended without normal tracking; the pose is still corrected) |
+| `focus` | object | from 0.11: `locked` (bool, true when the scan ran with autofocus off) and `lensPosition` (`AVCaptureDevice.lensPosition`, 0 nearest to 1 farthest, when the frame was recorded; absent if ARKit gave no capture device). Scans before 0.11 lack it and ran with autofocus on |
 | `lightEstimate` | object | from 0.9, absent if ARKit gave none: `ambientIntensity` (lumens; about 1000 is a well-lit scene), `ambientColorTemperature` (kelvin; 6500 is neutral) and `timestamp` (the frame it came from; for a shot, its own, or the latest video frame's if the high-resolution frame had none). An all-zero estimate, which ARKit gives before it has estimated, is treated as none; shots from earlier builds may record zeros, which mean no estimate |
 
 Poses are in ARKit's final world map (from 0.7). ARKit refines its map as the

@@ -54,6 +54,15 @@ final class CaptureModel: NSObject {
     var errorMessage: String?
 
     let arSession = ARSession()
+    /// Whether the current scan runs with autofocus off; set when it starts.
+    private var focusLocked = false
+    /// The camera ARKit uses, for reading its lens position.
+    private let captureDevice = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera
+
+    /// Focus as it is now, recorded with each keyframe and shot.
+    private var currentFocus: FocusState {
+        FocusState(locked: focusLocked, lensPosition: captureDevice?.lensPosition)
+    }
     /// Shows the camera and the mesh while scanning. Created when the scan starts.
     private(set) var meshView: ARSCNView?
     private let meshRenderer = MeshRenderer()
@@ -135,6 +144,11 @@ final class CaptureModel: NSObject {
         diagnostics.environmentProbes = true
         configuration.environmentTexturing = .manual
         configuration.wantsHDREnvironmentTextures = true
+        // Fixed focus: lens distortion and focal length change as the lens
+        // moves, so AommA fits one distortion per scan (found on Testy2, where
+        // fx varied 2796 to 2842 between shots with autofocus on).
+        configuration.isAutoFocusEnabled = false
+        focusLocked = !configuration.isAutoFocusEnabled
         // Lets test shots be full-resolution stills.
         if let videoFormat = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             configuration.videoFormat = videoFormat
@@ -214,7 +228,8 @@ final class CaptureModel: NSObject {
             lastAnchoredKeyframe = (frame.timestamp, transform.position)
         }
 
-        let snapshot = FrameSnapshot(frame, estimatedBlur: blur, rotation: rotation(for: transform))
+        var snapshot = FrameSnapshot(frame, estimatedBlur: blur, rotation: rotation(for: transform))
+        snapshot.focus = currentFocus
         pendingFrameCount += 1
         Task {
             do {
@@ -347,6 +362,7 @@ final class CaptureModel: NSObject {
             blur = Self.estimatedBlur(from: previousPose, to: (frame.timestamp, frame.camera.transform), camera: frame.camera)
         }
         var snapshot = FrameSnapshot(frame, depthFrame: depthFrame, estimatedBlur: blur, rotation: rotation(for: frame.camera.transform))
+        snapshot.focus = currentFocus
         let anchor = addPoseAnchor(at: frame.camera.transform)
         let trackingState = String(describing: frame.camera.trackingState)
         let worldMappingStatus = Self.name(of: frame.worldMappingStatus)
