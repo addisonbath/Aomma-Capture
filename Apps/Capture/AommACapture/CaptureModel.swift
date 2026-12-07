@@ -380,12 +380,6 @@ final class CaptureModel: NSObject {
         }
     }
 
-    /// Stops the camera and LiDAR once the scan is finished, as when it is sent to AommA.
-    func stopSessionIfScanComplete() {
-        guard phase == .review else { return }
-        arSession.pause()
-    }
-
     /// The typed square size, if it reads as a positive number (a comma is taken as a decimal point).
     var measuredSquareMillimetres: Double? {
         let text = measuredSquareText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
@@ -456,6 +450,9 @@ final class CaptureModel: NSObject {
             errorMessage = error.localizedDescription
         }
         await export()
+        // Nothing reads the session after export; the camera view is hidden
+        // in review, so stop the camera and LiDAR.
+        arSession.pause()
     }
 
     /// Moves keyframe and shot poses into ARKit's final world map, from the

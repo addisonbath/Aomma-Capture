@@ -10,19 +10,21 @@ struct ContentView: View {
 
     var body: some View {
         if CaptureModel.isSupported {
+            // The camera view only while scanning, with the controls over it; the
+            // logo above the controls before a scan starts and once it has finished.
             ZStack(alignment: .bottom) {
-                if let meshView = model.meshView {
+                if model.phase == .scanning, let meshView = model.meshView {
                     UIViewHost(view: meshView)
                         .ignoresSafeArea()
+                    controls
                 } else {
                     Color.black
                         .ignoresSafeArea()
-                    // Until the first scan starts there is no camera view behind the controls.
-                    if model.phase == .idle {
+                    VStack(spacing: 0) {
                         logo
+                        controls
                     }
                 }
-                controls
             }
             // Auto-lock interrupts the session, which can lose tracking and the mesh.
             .onChange(of: model.phase, initial: true) { _, phase in
@@ -71,10 +73,8 @@ struct ContentView: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.white)
         }
-        .padding(.horizontal, 16)
+        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Keeps the logo clear of the start-screen controls along the bottom.
-        .padding(.bottom, 200)
     }
 
     private var controls: some View {
@@ -113,7 +113,7 @@ struct ContentView: View {
                         measuredSquareField
                     }
                     HStack {
-                        Button("Test shot") {
+                        Button("Take Photo") {
                             Task { await model.takeTestShot() }
                         }
                         .disabled(model.isMovingTooFast || model.isTakingShot)
@@ -145,7 +145,6 @@ struct ContentView: View {
                 if !model.exportURLs.isEmpty {
                     ShareLink("Share USD", items: model.exportURLs)
                     Button("Send scan to AommA") {
-                        model.stopSessionIfScanComplete()
                         isSendingScan = true
                     }
                 }
