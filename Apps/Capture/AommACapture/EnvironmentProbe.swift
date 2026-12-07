@@ -119,13 +119,19 @@ enum EnvironmentProbe {
         return CubeMap(size: size, faces: faces)
     }
 
+    /// ARKit's cube texture is addressed with the probe's z negated (the
+    /// left-handed frame of Metal's cube table). Found on device (scan
+    /// Scan-1796668451): without the flip every map came out mirrored left to
+    /// right, objects at the shot camera's direction mirrored about world X.
+    static let cubeFromProbe = simd_float3x3(diagonal: [1, 1, -1])
+
     /// Writes `cube` as a half-float lat-long EXR in OpenEXR's (and UsdLux's)
-    /// orientation, world +Y up. `worldToCube` turns world directions into the
+    /// orientation, world +Y up. `worldToProbe` turns world directions into the
     /// probe's own (the inverse of its anchor's rotation).
-    static func writeLatLong(_ cube: CubeMap, worldToCube: simd_float3x3, to url: URL) throws {
+    static func writeLatLong(_ cube: CubeMap, worldToProbe: simd_float3x3, to url: URL) throws {
         let height = min(2 * cube.size, maximumMapHeight)
         let width = 2 * height
-        let pixels = cube.latLong(height: height, rotation: worldToCube)
+        let pixels = cube.latLong(height: height, rotation: cubeFromProbe * worldToProbe)
         var halves = [Float16](repeating: 0, count: pixels.count * 4)
         for (i, p) in pixels.enumerated() {
             // Opaque: an environment has no coverage to blend.

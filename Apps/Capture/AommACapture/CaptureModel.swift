@@ -366,7 +366,7 @@ final class CaptureModel: NSObject {
         let anchor = addPoseAnchor(at: frame.camera.transform)
         let trackingState = String(describing: frame.camera.trackingState)
         let worldMappingStatus = Self.name(of: frame.worldMappingStatus)
-        // The high-resolution frame may carry no light estimate either; then use the latest video frame's.
+        // The high-resolution frame may carry no light estimate (or an all-zero one); then use the latest video frame's.
         if snapshot.lightEstimate == nil {
             snapshot.lightEstimate = arSession.currentFrame.flatMap(LightEstimate.init)
         }
@@ -545,7 +545,7 @@ final class CaptureModel: NSObject {
                 let url = folder.appending(path: "\(shot).exr")
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try await Task.detached(priority: .userInitiated) {
-                    try EnvironmentProbe.writeLatLong(cube, worldToCube: rotation.transpose, to: url)
+                    try EnvironmentProbe.writeLatLong(cube, worldToProbe: rotation.transpose, to: url)
                 }.value
                 record.file = "probes/\(shot).exr"
                 written += 1

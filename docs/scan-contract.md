@@ -206,7 +206,7 @@ A JSON array, one object per keyframe (`RecordedFrame` in `FrameRecorder.swift`)
 | `poseCorrection` | object | from 0.7, when `poseSource` is "anchor": `translationCm` and `rotationDegrees`, how far the pose moved from `captureTransform` |
 | `poseAnchor` | string | from 0.7, when `poseSource` is "anchor": `name` of the keyframe or shot whose anchor gave the correction |
 | `poseNote` | string | from 0.7, optional: why the pose is not, or may not be, final: "notCorrected" (the session did not finish), "anchorMissing", or "tracking: <state>" (the session ended without normal tracking; the pose is still corrected) |
-| `lightEstimate` | object | from 0.9, absent if ARKit gave none: `ambientIntensity` (lumens; about 1000 is a well-lit scene), `ambientColorTemperature` (kelvin; 6500 is neutral) and `timestamp` (the frame it came from; for a shot, its own, or the latest video frame's if the high-resolution frame had none) |
+| `lightEstimate` | object | from 0.9, absent if ARKit gave none: `ambientIntensity` (lumens; about 1000 is a well-lit scene), `ambientColorTemperature` (kelvin; 6500 is neutral) and `timestamp` (the frame it came from; for a shot, its own, or the latest video frame's if the high-resolution frame had none). An all-zero estimate, which ARKit gives before it has estimated, is treated as none; shots from earlier builds may record zeros, which mean no estimate |
 
 Poses are in ARKit's final world map (from 0.7). ARKit refines its map as the
 scan goes on and can shift it by several centimetres partway through (scan
@@ -272,10 +272,12 @@ the image centre is world +Z, a quarter of the width left of centre +X, the
 top row +Y. Values are linear and HDR when ARKit gives a half-float texture,
 but in no calibrated unit, and depend on the camera's exposure: use them for
 the direction and relative strength of light, not absolute brightness. The map
-covers everything seen until the scan ended, not only at the shot. Not yet
-checked on device: that the cube faces are oriented as Metal's table says
-(cube maps are often mirrored against a right-handed world); compare a bright
-window or lamp in the map with where it is in the mesh before relying on it.
+covers everything seen until the scan ended, not only at the shot. ARKit's
+cube texture is addressed with the probe's z negated; maps from builds before
+that was corrected (December 2026) are mirrored left to right, every direction
+(x, y, z) appearing where (x, y, -z) belongs. `Tools/check_probe_orientation.swift`
+marks each shot camera's direction on its map, beside the shot photo, to check
+this.
 
 A high-resolution frame often has no depth of its own, so the depth may come
 from the latest video frame: `timestamp` and `depthTimestamp` then differ, and

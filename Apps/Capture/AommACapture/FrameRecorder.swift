@@ -49,8 +49,13 @@ struct LightEstimate: Codable, Sendable {
     /// Timestamp of the frame the estimate came from.
     var timestamp: TimeInterval
 
+    /// Nil when the frame has no estimate, or an all-zero one: ARKit gives
+    /// zeros before it has estimated (seen on the first shot of a scan, from
+    /// its high-resolution frame).
     init?(_ frame: ARFrame) {
-        guard let estimate = frame.lightEstimate else { return nil }
+        guard let estimate = frame.lightEstimate,
+              estimate.ambientIntensity > 0 || estimate.ambientColorTemperature > 0
+        else { return nil }
         ambientIntensity = Double(estimate.ambientIntensity)
         ambientColorTemperature = Double(estimate.ambientColorTemperature)
         timestamp = frame.timestamp
