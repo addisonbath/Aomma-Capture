@@ -2,13 +2,12 @@ import ARKit
 import CaptureKit
 import CoreImage
 
-/// What a test shot is for. AommA gives input shots to a run and judges the
-/// run at reference shots, which it never sees.
-enum ShotRole: String, Encodable, Sendable, CaseIterable {
-    /// Where a person would take a photo; taken with the marker down.
-    case input
-    /// Another position, unlike the inputs; taken with the marker up.
-    case reference
+/// What a test shot is for. Up to contract 0.9 the person chose "input"
+/// (given to a run) or "reference" (held back for judging, showing the marker).
+/// From 0.10 the app writes only `auto`: AommA keeps shots that show the board
+/// from runs and chooses which of the rest are held back.
+enum ShotRole: String, Encodable, Sendable {
+    case auto
 }
 
 /// Metadata for one test shot: the fields of `RecordedFrame`, with the same

@@ -36,12 +36,6 @@ final class CaptureModel: NSObject {
     private(set) var shotMessage: String?
     /// Label stored with the next test shot, kept between shots.
     var shotLabel = ""
-    /// Role of the next test shot. Input by default; reference shots, with the
-    /// marker up, are only needed for scans AommA will score.
-    var shotRole = ShotRole.input
-    /// Test shots taken so far, by role.
-    private(set) var referenceShotCount = 0
-    private(set) var inputShotCount = 0
     /// One printed square of the marker as measured with a ruler, in millimetres,
     /// as typed. Kept as the next scan's default, since the same print is usually reused,
     /// and starts at the designed size until something else is typed.
@@ -364,7 +358,7 @@ final class CaptureModel: NSObject {
             let name = try await shotRecorder.write(
                 snapshot,
                 label: shotLabel,
-                role: shotRole,
+                role: .auto,
                 highResolution: highResolution,
                 depthTimestamp: depthFrame.timestamp,
                 depthTransform: depthFrame.camera.transform,
@@ -375,11 +369,7 @@ final class CaptureModel: NSObject {
             shotAnchorNames[anchor.identifier] = name
             arSession.add(anchor: EnvironmentProbe.anchor(at: frame.camera.transform, shot: name))
             shotCount = await shotRecorder.count
-            switch shotRole {
-            case .input: inputShotCount += 1
-            case .reference: referenceShotCount += 1
-            }
-            let message = "Saved \(shotRole.rawValue) shot \(shotCount)" + (highResolution ? "" : " (video resolution)")
+            let message = "Saved shot \(shotCount)" + (highResolution ? "" : " (video resolution)")
             shotMessage = message
             Task {
                 try? await Task.sleep(for: .seconds(3))
@@ -403,23 +393,13 @@ final class CaptureModel: NSObject {
         return value
     }
 
-    /// What to do next. Input shots by default, with no marker; for a scan
-    /// AommA will score, reference shots with the marker up, then input shots
-    /// with it down. The role is all that is recorded; AommA detects the board
-    /// in the images.
+    /// What to do next: a few shots of the marker board first, then shots
+    /// around the room. Order does not matter to AommA, which detects the
+    /// board in each shot; the hint only makes sure both kinds are taken.
     var shotGuidance: String {
-        switch shotRole {
-        case .reference where referenceShotCount >= 4:
-            "\(referenceShotCount) reference shots. When done, take the marker down and switch to Input"
-        case .reference:
-            "Reference shot \(referenceShotCount + 1) of 4–6, marker up and in view, unlike the input positions"
-        case .input where referenceShotCount > 0 && inputShotCount == 0:
-            "Marker down? Input shots must not see it. Then shoot where a person would take a photo"
-        case .input where referenceShotCount > 0:
-            "Input shots, marker down: where a person would take a photo"
-        case .input:
-            "Input shots: where a person would take a photo. For a scan AommA will score, switch to Reference first"
-        }
+        shotCount < 4
+            ? "Shot \(shotCount + 1) of 4–6 of the marker board, from different spots and distances"
+            : "Now shots around the whole room, where a person would take a photo"
     }
 
     private static func name(of status: ARFrame.WorldMappingStatus) -> String {

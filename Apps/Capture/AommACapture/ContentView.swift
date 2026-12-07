@@ -107,14 +107,6 @@ struct ContentView: View {
                     Text(model.shotGuidance)
                         .font(.footnote)
                     HStack {
-                        Picker("Shot role", selection: $model.shotRole) {
-                            Text("Input").tag(ShotRole.input)
-                            Text("Reference").tag(ShotRole.reference)
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 200)
-                    }
-                    HStack {
                         TextField("Shot label (optional)", text: $model.shotLabel)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 260)
@@ -144,7 +136,7 @@ struct ContentView: View {
             case .processing:
                 ProgressView()
             case .review:
-                if model.referenceShotCount > 0 {
+                if model.shotCount > 0 {
                     measuredSquareField
                         .onChange(of: model.measuredSquareText) {
                             Task { await model.updateMarkerMeasurement() }

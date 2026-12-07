@@ -1,6 +1,14 @@
 # Scan and layer contract
 
-Version: 0.9 (draft)
+Version: 0.10 (draft)
+
+0.10 (agreed with AommA, December 2026) has the app write every shot's `role`
+as `"auto"`: the person no longer chooses input or reference. AommA detects the
+marker board in each shot; a shot that shows it is never given to a run and
+counts toward scale, and which of the other shots are held back for judging is
+chosen by AommA's seeded split code. `"auto"` rather than no `role`, because a
+reader treats a missing role as `"input"`; a reader that does not know `"auto"`
+should use such shots for neither. Scans up to 0.9 keep the roles the app wrote.
 
 0.9 adds `lightEstimate` to each keyframe in `frames/frames.json` and each shot
 in `shots/shots.json`: ARKit's ambient intensity and colour temperature when it
@@ -244,7 +252,7 @@ every field of `frames.json`, with the same conventions, plus:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `label` | string | short description typed in the app, or "" |
-| `role` | string | "input" (where a person would take a photo; given to a run) or "reference" (other positions; only for judging) |
+| `role` | string | from 0.10 always "auto" (AommA assigns the role, see below); up to 0.9 "input" (where a person would take a photo; given to a run) or "reference" (other positions, showing the board; only for judging) |
 | `highResolution` | bool | whether `captureHighResolutionFrame` gave the image; if false it is the video frame |
 | `depthTimestamp` | number | timestamp of the frame the depth and confidence came from |
 | `depthTransform` | 16 floats | that frame's camera-to-world transform, turned like the image; from 0.7 corrected with `transform` by the same anchor |
@@ -254,11 +262,13 @@ every field of `frames.json`, with the same conventions, plus:
 | `worldMappingStatus` | string | "notAvailable", "limited", "extending" or "mapped" |
 | `environmentProbe` | object | from 0.9, experimental, absent if the shot has no probe: `file` (the EXR, relative to the scan folder; absent if none was written), `center` (3 floats, world, final map), `extent` (3 floats, metres), `cubeSize` (texels per cube face), `pixelFormat` (ARKit's texture format), `note` ("noTexture" or "failed: <error>" when there is no file) |
 
+From 0.10 `role` is `"auto"`: the app asks for 4 to 6 shots of the board from
+different spots and distances, then shots around the room, and records no
+role of its own. A shot that shows the board must not be given to a run; which
+of the rest are held back is the consumer's choice. Up to 0.9 the person chose:
+reference shots were assumed to show the board and input shots not to.
 `role` is absent from scans made before version 0.3; read such shots as
-`"input"`. The app starts on input shots; for a scan AommA will score it guides
-reference shots with the marker up, then input shots with it down, and records
-only the role: reference shots are assumed to
-show the board and input shots not to. A consumer that needs to know whether the
+`"input"`. A consumer that needs to know whether the
 board is in a shot detects it (OpenCV `CharucoDetector` with the `marker`
 definition). Scans up to early 0.4 also have a `markerUp` bool, what the user
 said rather than a detection; ignore it.
